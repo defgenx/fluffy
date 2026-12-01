@@ -1,6 +1,5 @@
-//// The connection process. It owns the socket, runs the handshake, and
-//// multiplexes channels: synchronous methods are matched to their callers
-//// in order, content frames are reassembled and dispatched to consumers.
+//// The connection process: handshake, channel multiplexing, content
+//// reassembly, confirms and heartbeats. See docs/architecture.md.
 
 import gamqp
 import gamqp/amqp091/core.{

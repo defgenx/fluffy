@@ -21,7 +21,7 @@
 ////       message: message.text("Hello, world!"),
 ////       options: basic.publish_options(),
 ////     )
-////   connection.close(conn)
+////   let assert Ok(_) = connection.close(conn)
 //// }
 //// ```
 ////
