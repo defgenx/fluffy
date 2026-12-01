@@ -66,6 +66,8 @@ jobs:
   publish:
     needs: release-please
     runs-on: ubuntu-latest
+    # HEXPM_API_KEY is a secret of this environment.
+    environment: Hex
     concurrency: publish
     permissions:
       contents: read
