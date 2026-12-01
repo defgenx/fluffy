@@ -28,5 +28,8 @@
 //// Modules follow the protocol's classes: `connection`, `channel`,
 //// `exchange`, `queue`, `basic`, `confirm` and `tx`.
 
+// release-please rewrites the version between these markers.
+// x-release-please-start-version
 /// The library version, also sent to the broker in the client properties.
 pub const version = "0.1.0"
+// x-release-please-end
