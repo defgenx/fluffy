@@ -2,12 +2,12 @@
 //// taken responsibility for it (routed it, and written it to disk when it
 //// is persistent and the queue durable).
 
-import fluffy/amqp091/channel.{type Channel}
-import fluffy/amqp091/core.{type AmqpError}
-import fluffy/amqp091/event
-import fluffy/amqp091/internal/client
-import fluffy/amqp091/internal/method
-import fluffy/amqp091/internal/rpc
+import gamqp/amqp091/channel.{type Channel}
+import gamqp/amqp091/core.{type AmqpError}
+import gamqp/amqp091/event
+import gamqp/amqp091/internal/client
+import gamqp/amqp091/internal/method
+import gamqp/amqp091/internal/rpc
 import gleam/erlang/process.{type Subject}
 
 /// Puts the channel in confirm mode. It cannot be turned off again, and it

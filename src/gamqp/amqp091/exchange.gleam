@@ -1,11 +1,11 @@
 //// Exchanges route published messages to queues and other exchanges.
 
-import fluffy/amqp091/channel.{type Channel}
-import fluffy/amqp091/core.{type AmqpError}
-import fluffy/amqp091/internal/client
-import fluffy/amqp091/internal/method
-import fluffy/amqp091/internal/rpc
-import fluffy/amqp091/table.{type Table}
+import gamqp/amqp091/channel.{type Channel}
+import gamqp/amqp091/core.{type AmqpError}
+import gamqp/amqp091/internal/client
+import gamqp/amqp091/internal/method
+import gamqp/amqp091/internal/rpc
+import gamqp/amqp091/table.{type Table}
 
 pub type Kind {
   Direct

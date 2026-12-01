@@ -1,5 +1,5 @@
-import fluffy/amqp091/connection
-import fluffy/amqp091/tls
+import gamqp/amqp091/connection
+import gamqp/amqp091/tls
 import gleam/option.{None, Some}
 
 pub fn defaults_test() {

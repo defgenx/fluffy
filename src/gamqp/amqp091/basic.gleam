@@ -1,13 +1,13 @@
 //// Publishing, consuming, fetching and acknowledging messages.
 
-import fluffy/amqp091/channel.{type Channel}
-import fluffy/amqp091/core.{type AmqpError}
-import fluffy/amqp091/event.{type ConsumerMessage, type Delivery, Delivery}
-import fluffy/amqp091/internal/client
-import fluffy/amqp091/internal/method
-import fluffy/amqp091/internal/rpc
-import fluffy/amqp091/message.{type Message}
-import fluffy/amqp091/table.{type Table}
+import gamqp/amqp091/channel.{type Channel}
+import gamqp/amqp091/core.{type AmqpError}
+import gamqp/amqp091/event.{type ConsumerMessage, type Delivery, Delivery}
+import gamqp/amqp091/internal/client
+import gamqp/amqp091/internal/method
+import gamqp/amqp091/internal/rpc
+import gamqp/amqp091/message.{type Message}
+import gamqp/amqp091/table.{type Table}
 import gleam/erlang/process.{type Subject}
 import gleam/option.{type Option, None, Some}
 

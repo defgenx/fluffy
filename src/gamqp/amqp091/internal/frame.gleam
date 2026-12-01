@@ -1,8 +1,8 @@
 //// AMQP 0-9-1 framing: method, content header, body and heartbeat frames.
 
-import fluffy/amqp091/internal/codec
-import fluffy/amqp091/internal/method.{type Method}
-import fluffy/amqp091/message.{type Properties, Properties}
+import gamqp/amqp091/internal/codec
+import gamqp/amqp091/internal/method.{type Method}
+import gamqp/amqp091/message.{type Properties, Properties}
 import gleam/bit_array
 import gleam/int
 import gleam/list

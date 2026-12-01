@@ -1,8 +1,8 @@
 //// Shared plumbing for the public modules.
 
-import fluffy/amqp091/core.{type AmqpError, ProtocolError}
-import fluffy/amqp091/internal/client.{type Channel, type Hook}
-import fluffy/amqp091/internal/method.{type Method}
+import gamqp/amqp091/core.{type AmqpError, ProtocolError}
+import gamqp/amqp091/internal/client.{type Channel, type Hook}
+import gamqp/amqp091/internal/method.{type Method}
 import gleam/int
 import gleam/result
 

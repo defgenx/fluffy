@@ -1,12 +1,12 @@
-//// fluffy is an AMQP 0-9-1 client written in Gleam, talking to the broker
+//// gamqp is an AMQP 0-9-1 client written in Gleam, talking to the broker
 //// directly over TCP or TLS. It is tested against RabbitMQ.
 ////
 //// ```gleam
-//// import fluffy/amqp091/basic
-//// import fluffy/amqp091/channel
-//// import fluffy/amqp091/connection
-//// import fluffy/amqp091/message
-//// import fluffy/amqp091/queue
+//// import gamqp/amqp091/basic
+//// import gamqp/amqp091/channel
+//// import gamqp/amqp091/connection
+//// import gamqp/amqp091/message
+//// import gamqp/amqp091/queue
 ////
 //// pub fn main() {
 ////   let assert Ok(config) = connection.from_uri("amqp://guest:guest@localhost")

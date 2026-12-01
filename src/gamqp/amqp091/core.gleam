@@ -1,4 +1,4 @@
-//// Errors shared by every fluffy module.
+//// Errors shared by every gamqp module.
 
 pub type AmqpError {
   /// The TCP or TLS connection could not be established.

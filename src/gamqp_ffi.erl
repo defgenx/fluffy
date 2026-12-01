@@ -1,4 +1,4 @@
--module(fluffy_ffi).
+-module(gamqp_ffi).
 -export([connect/4, send/2, recv/2, close/1, activate/1, set_owner/2,
          classify/1, monotonic_ms/0]).
 
@@ -9,12 +9,12 @@ connect(Host, Port, Tls, Timeout) ->
     Base = [binary, {packet, raw}, {active, false}, {nodelay, true}, {keepalive, true}],
     case Tls of
         none ->
-            wrap(fluffy_tcp, gen_tcp:connect(HostStr, Port, Base, Timeout));
+            wrap(gamqp_tcp, gen_tcp:connect(HostStr, Port, Base, Timeout));
         {some, Config} ->
             case application:ensure_all_started(ssl) of
                 {ok, _} ->
                     Opts = Base ++ tls_options(HostStr, Config),
-                    wrap(fluffy_ssl, ssl:connect(HostStr, Port, Opts, Timeout));
+                    wrap(gamqp_ssl, ssl:connect(HostStr, Port, Opts, Timeout));
                 {error, Reason} ->
                     {error, format(Reason)}
             end
@@ -55,22 +55,22 @@ tls_options(Host, {tls_config, Verify, CaFile, CertFile, KeyFile, ServerName}) -
 wrap(Tag, {ok, Socket}) -> {ok, {Tag, Socket}};
 wrap(_Tag, {error, Reason}) -> {error, format(Reason)}.
 
-send({fluffy_tcp, S}, Data) -> result(gen_tcp:send(S, Data));
-send({fluffy_ssl, S}, Data) -> result(ssl:send(S, Data)).
+send({gamqp_tcp, S}, Data) -> result(gen_tcp:send(S, Data));
+send({gamqp_ssl, S}, Data) -> result(ssl:send(S, Data)).
 
-recv({fluffy_tcp, S}, Timeout) -> data(gen_tcp:recv(S, 0, Timeout));
-recv({fluffy_ssl, S}, Timeout) -> data(ssl:recv(S, 0, Timeout)).
+recv({gamqp_tcp, S}, Timeout) -> data(gen_tcp:recv(S, 0, Timeout));
+recv({gamqp_ssl, S}, Timeout) -> data(ssl:recv(S, 0, Timeout)).
 
-close({fluffy_tcp, S}) -> gen_tcp:close(S), nil;
-close({fluffy_ssl, S}) -> ssl:close(S), nil.
+close({gamqp_tcp, S}) -> gen_tcp:close(S), nil;
+close({gamqp_ssl, S}) -> ssl:close(S), nil.
 
-activate({fluffy_tcp, S}) -> result(inet:setopts(S, [{active, once}]));
-activate({fluffy_ssl, S}) -> result(ssl:setopts(S, [{active, once}])).
+activate({gamqp_tcp, S}) -> result(inet:setopts(S, [{active, once}]));
+activate({gamqp_ssl, S}) -> result(ssl:setopts(S, [{active, once}])).
 
-set_owner({fluffy_tcp, S}, Pid) -> result(gen_tcp:controlling_process(S, Pid));
-set_owner({fluffy_ssl, S}, Pid) -> result(ssl:controlling_process(S, Pid)).
+set_owner({gamqp_tcp, S}, Pid) -> result(gen_tcp:controlling_process(S, Pid));
+set_owner({gamqp_ssl, S}, Pid) -> result(ssl:controlling_process(S, Pid)).
 
-%% Maps an active-mode socket message onto fluffy's SocketEvent type.
+%% Maps an active-mode socket message onto gamqp's SocketEvent type.
 classify({tcp, _, Data}) -> {socket_data, Data};
 classify({ssl, _, Data}) -> {socket_data, Data};
 classify({tcp_closed, _}) -> socket_closed;

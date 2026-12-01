@@ -1,6 +1,6 @@
 //// Messages: the properties and payload carried by `basic` content.
 
-import fluffy/amqp091/table.{type Table}
+import gamqp/amqp091/table.{type Table}
 import gleam/int
 import gleam/option.{type Option, None, Some}
 

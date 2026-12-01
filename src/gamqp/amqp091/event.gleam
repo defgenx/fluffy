@@ -1,7 +1,7 @@
-//// Messages fluffy sends to your processes: deliveries, returns, publisher
+//// Messages gamqp sends to your processes: deliveries, returns, publisher
 //// confirms and connection blocking.
 
-import fluffy/amqp091/message.{type Properties}
+import gamqp/amqp091/message.{type Properties}
 
 pub type Delivery {
   Delivery(

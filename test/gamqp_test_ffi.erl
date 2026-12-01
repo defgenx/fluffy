@@ -1,4 +1,4 @@
--module(fluffy_test_ffi).
+-module(gamqp_test_ffi).
 -export([getenv/1]).
 
 getenv(Name) ->

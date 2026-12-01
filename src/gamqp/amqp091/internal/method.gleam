@@ -3,10 +3,10 @@
 //// Deprecated `reserved` arguments (tickets, `insist`, `known-hosts`...) are
 //// written as zero values and dropped when decoding.
 
-import fluffy/amqp091/internal/codec.{
+import gamqp/amqp091/internal/codec.{
   Bits, FieldTable, Long, LongLong, LongStr, Octet, Short, ShortStr,
 }
-import fluffy/amqp091/table.{type Table}
+import gamqp/amqp091/table.{type Table}
 import gleam/result
 
 pub type Method {

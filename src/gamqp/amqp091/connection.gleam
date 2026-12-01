@@ -5,11 +5,11 @@
 //// not crash your process; calls start returning errors and consumers
 //// receive `Cancelled`. Monitor `pid(connection)` to reconnect.
 
-import fluffy/amqp091/core.{type AmqpError}
-import fluffy/amqp091/event
-import fluffy/amqp091/internal/client
-import fluffy/amqp091/table.{type Table}
-import fluffy/amqp091/tls.{type TlsConfig}
+import gamqp/amqp091/core.{type AmqpError}
+import gamqp/amqp091/event
+import gamqp/amqp091/internal/client
+import gamqp/amqp091/table.{type Table}
+import gamqp/amqp091/tls.{type TlsConfig}
 import gleam/erlang/process.{type Pid, type Subject}
 import gleam/int
 import gleam/list

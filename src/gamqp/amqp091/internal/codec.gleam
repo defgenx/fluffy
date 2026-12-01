@@ -1,6 +1,6 @@
 //// Encoding and decoding of AMQP 0-9-1 primitive domains and field tables.
 
-import fluffy/amqp091/table.{type FieldValue, type Table}
+import gamqp/amqp091/table.{type FieldValue, type Table}
 import gleam/bit_array
 import gleam/int
 import gleam/list

@@ -2,20 +2,20 @@
 //// multiplexes channels: synchronous methods are matched to their callers
 //// in order, content frames are reassembled and dispatched to consumers.
 
-import fluffy
-import fluffy/amqp091/core.{
+import gamqp
+import gamqp/amqp091/core.{
   type AmqpError, AuthenticationFailed, ConnectionClosed, ConnectionFailed,
   ConnectionLost, InvalidArgument, NoChannelAvailable, NotOpen, ProtocolError,
   ProtocolMismatch, Timeout,
 }
-import fluffy/amqp091/event.{type ConsumerMessage}
-import fluffy/amqp091/internal/codec
-import fluffy/amqp091/internal/frame.{type Frame}
-import fluffy/amqp091/internal/method.{type Method}
-import fluffy/amqp091/internal/socket.{type Socket}
-import fluffy/amqp091/message.{type Properties}
-import fluffy/amqp091/table.{type Table}
-import fluffy/amqp091/tls.{type TlsConfig}
+import gamqp/amqp091/event.{type ConsumerMessage}
+import gamqp/amqp091/internal/codec
+import gamqp/amqp091/internal/frame.{type Frame}
+import gamqp/amqp091/internal/method.{type Method}
+import gamqp/amqp091/internal/socket.{type Socket}
+import gamqp/amqp091/message.{type Properties}
+import gamqp/amqp091/table.{type Table}
+import gamqp/amqp091/tls.{type TlsConfig}
 import gleam/bit_array
 import gleam/bool
 import gleam/dict.{type Dict}
@@ -446,8 +446,8 @@ fn client_properties(name: Option(String)) -> Table {
     #("per_consumer_qos", table.Bool(True)),
   ]
   let props = [
-    #("product", table.LongString("fluffy")),
-    #("version", table.LongString(fluffy.version)),
+    #("product", table.LongString("gamqp")),
+    #("version", table.LongString(gamqp.version)),
     #("platform", table.LongString("Gleam on Erlang/OTP")),
     #("information", table.LongString("https://github.com/defgenx/fluffy")),
     #("capabilities", table.Table(capabilities)),

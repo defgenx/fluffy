@@ -1,9 +1,9 @@
 //// Channels are lightweight sessions multiplexed over one connection. Most
 //// broker errors close the channel they happened on, not the connection.
 
-import fluffy/amqp091/core.{type AmqpError}
-import fluffy/amqp091/internal/client
-import fluffy/amqp091/internal/method
+import gamqp/amqp091/core.{type AmqpError}
+import gamqp/amqp091/internal/client
+import gamqp/amqp091/internal/method
 
 pub type Channel =
   client.Channel

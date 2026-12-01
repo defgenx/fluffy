@@ -1,8 +1,8 @@
-import fluffy/amqp091/internal/codec
-import fluffy/amqp091/internal/frame
-import fluffy/amqp091/internal/method
-import fluffy/amqp091/message
-import fluffy/amqp091/table
+import gamqp/amqp091/internal/codec
+import gamqp/amqp091/internal/frame
+import gamqp/amqp091/internal/method
+import gamqp/amqp091/message
+import gamqp/amqp091/table
 import gleam/bit_array
 import gleam/list
 import gleam/option.{None, Some}
@@ -51,7 +51,7 @@ pub fn bits_are_packed_lsb_first_test() {
 pub fn methods_round_trip_test() {
   let methods = [
     method.ConnectionStartOk(
-      [#("product", table.LongString("fluffy"))],
+      [#("product", table.LongString("gamqp"))],
       "PLAIN",
       <<0, "u":utf8, 0, "p":utf8>>,
       "en_US",

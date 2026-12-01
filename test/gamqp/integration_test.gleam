@@ -1,28 +1,28 @@
 //// End-to-end tests against a real broker. They run only when
-//// FLUFFY_TEST_URI is set, e.g. `amqp://guest:guest@localhost:5672`.
+//// GAMQP_TEST_URI is set, e.g. `amqp://guest:guest@localhost:5672`.
 
-import fluffy/amqp091/basic
-import fluffy/amqp091/channel
-import fluffy/amqp091/confirm
-import fluffy/amqp091/connection
-import fluffy/amqp091/core
-import fluffy/amqp091/event
-import fluffy/amqp091/exchange
-import fluffy/amqp091/message
-import fluffy/amqp091/queue
-import fluffy/amqp091/table
-import fluffy/amqp091/tx
+import gamqp/amqp091/basic
+import gamqp/amqp091/channel
+import gamqp/amqp091/confirm
+import gamqp/amqp091/connection
+import gamqp/amqp091/core
+import gamqp/amqp091/event
+import gamqp/amqp091/exchange
+import gamqp/amqp091/message
+import gamqp/amqp091/queue
+import gamqp/amqp091/table
+import gamqp/amqp091/tx
 import gleam/bit_array
 import gleam/erlang/process
 import gleam/int
 import gleam/list
 import gleam/option.{None, Some}
 
-@external(erlang, "fluffy_test_ffi", "getenv")
+@external(erlang, "gamqp_test_ffi", "getenv")
 fn getenv(name: String) -> Result(String, Nil)
 
 fn with_broker(test_body: fn(connection.Config) -> a) -> Nil {
-  case getenv("FLUFFY_TEST_URI") {
+  case getenv("GAMQP_TEST_URI") {
     Error(Nil) -> Nil
     Ok(uri) -> {
       let assert Ok(config) = connection.from_uri(uri)
@@ -79,7 +79,7 @@ fn next_delivery(subject) -> event.Delivery {
 pub fn handshake_test() {
   use config <- with_broker
   let assert Ok(conn) =
-    connection.open(connection.Config(..config, name: Some("fluffy tests")))
+    connection.open(connection.Config(..config, name: Some("gamqp tests")))
   let assert Ok(table.LongString("RabbitMQ")) =
     table.get(connection.server_properties(conn), "product")
   assert connection.frame_max(conn) > 0
@@ -204,7 +204,7 @@ pub fn empty_message_test() {
 
 pub fn routing_test() {
   use _, ch <- with_channel
-  let x = unique("fluffy.topic")
+  let x = unique("gamqp.topic")
   let options =
     exchange.DeclareOptions(..exchange.declare_options(), durable: False)
   let assert Ok(Nil) = exchange.declare(ch, x, exchange.Topic, options)
@@ -245,8 +245,8 @@ pub fn routing_test() {
 
 pub fn exchange_to_exchange_test() {
   use _, ch <- with_channel
-  let source = unique("fluffy.source")
-  let destination = unique("fluffy.destination")
+  let source = unique("gamqp.source")
+  let destination = unique("gamqp.destination")
   let options =
     exchange.DeclareOptions(..exchange.declare_options(), durable: False)
   let assert Ok(Nil) = exchange.declare(ch, source, exchange.Fanout, options)
@@ -280,7 +280,7 @@ pub fn exchange_to_exchange_test() {
 
 pub fn purge_and_delete_test() {
   use _, ch <- with_channel
-  let q = unique("fluffy.purge")
+  let q = unique("gamqp.purge")
   let assert Ok(declared) = queue.declare(ch, q, queue.declare_options())
   assert declared.name == q
   publish(ch, q, message.text("a"))
@@ -389,7 +389,7 @@ pub fn closing_cancels_consumers_test() {
 
 pub fn deleting_the_queue_cancels_the_consumer_test() {
   use _, ch <- with_channel
-  let q = unique("fluffy.cancel-notify")
+  let q = unique("gamqp.cancel-notify")
   let assert Ok(_) = queue.declare(ch, q, queue.declare_options())
   let subject = process.new_subject()
   let assert Ok(tag) =
