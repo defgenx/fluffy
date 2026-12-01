@@ -44,8 +44,8 @@ jobs:
         env:
           GAMQP_TEST_URI: amqp://guest:guest@localhost:5672
 
-  # Every push to main/master whose gleam.toml version has no tag yet
-  # publishes that version to Hex and creates the GitHub release.
+  # Every push to main/master releases the version in gleam.toml: Hex first,
+  # then the vX.Y.Z tag and GitHub release. Each half is skipped once done.
   release:
     needs: test
     if: github.event_name == 'push'
@@ -61,7 +61,6 @@ jobs:
           version=$(sed -n 's/^version = "\(.*\)"/\1/p' gleam.toml)
           echo "version=$version" >> "$GITHUB_OUTPUT"
           if git ls-remote --exit-code --tags origin "refs/tags/v$version" > /dev/null; then
-            echo "v$version is already released, nothing to do"
             echo "tagged=true" >> "$GITHUB_OUTPUT"
           else
             echo "tagged=false" >> "$GITHUB_OUTPUT"
@@ -73,16 +72,30 @@ jobs:
           fi
 
       - uses: erlef/setup-beam@v1
-        if: steps.version.outputs.tagged == 'false'
+        if: steps.version.outputs.on_hex == 'false'
         with:
           otp-version: ${{ env.OTP_VERSION }}
           gleam-version: ${{ env.GLEAM_VERSION }}
 
       - name: Publish to Hex
-        if: steps.version.outputs.tagged == 'false' && steps.version.outputs.on_hex == 'false'
-        run: gleam publish --yes
+        if: steps.version.outputs.on_hex == 'false'
         env:
           HEXPM_API_KEY: ${{ secrets.HEXPM_API_KEY }}
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          if [ -z "$HEXPM_API_KEY" ]; then
+            echo "::error::the HEXPM_API_KEY secret is not set"
+            exit 1
+          fi
+          # gleam publish asks this for 0.x versions, and --yes does not answer it.
+          echo "I am not using semantic versioning" | gleam publish --yes
+          # It exits 0 when it decides not to publish, so check Hex itself.
+          for _ in 1 2 3 4 5 6; do
+            curl -sf "https://hex.pm/api/packages/gamqp/releases/$VERSION" > /dev/null && exit 0
+            sleep 10
+          done
+          echo "::error::gamqp $VERSION is not on Hex after publishing"
+          exit 1
 
       - name: Create the GitHub release
         if: steps.version.outputs.tagged == 'false'
