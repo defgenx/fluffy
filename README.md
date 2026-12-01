@@ -121,7 +121,13 @@ inside is described in [docs/architecture.md](docs/architecture.md).
 
 ## Releasing
 
-Bump `version` in `gleam.toml` and `src/gamqp.gleam`, add a section to
-`CHANGELOG.md`, and push to `master`. CI publishes the version to Hex and
-creates the `vX.Y.Z` GitHub release. It needs a `HEXPM_API_KEY` repository
-secret.
+Commits on `master` follow [Conventional Commits](https://www.conventionalcommits.org/).
+On every push to `master`, [release-please](https://github.com/googleapis/release-please)
+opens or updates a release pull request that bumps the version in `gleam.toml`
+and `src/gamqp.gleam` and adds the new entries to `CHANGELOG.md`. A `feat` bumps
+the minor version, a `fix` the patch, and a breaking change the major (0.x
+included, so the first breaking change releases 1.0.0).
+
+Merging the release pull request tags `vX.Y.Z` and creates the GitHub release.
+Every push to `master` also publishes the version in `gleam.toml` to Hex if it
+is not there yet, which needs a `HEXPM_API_KEY` repository secret.
