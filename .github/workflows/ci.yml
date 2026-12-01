@@ -1,0 +1,103 @@
+name: ci
+
+on:
+  push:
+    branches:
+      - main
+      - master
+  pull_request:
+
+env:
+  OTP_VERSION: "28"
+  GLEAM_VERSION: "1.19.2"
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    services:
+      rabbitmq:
+        image: rabbitmq:4
+        ports:
+          - 5672:5672
+        options: >-
+          --health-cmd "rabbitmq-diagnostics -q ping"
+          --health-interval 5s
+          --health-timeout 10s
+          --health-retries 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: erlef/setup-beam@v1
+        with:
+          otp-version: ${{ env.OTP_VERSION }}
+          gleam-version: ${{ env.GLEAM_VERSION }}
+      - name: Check the version is the same everywhere
+        run: |
+          toml=$(sed -n 's/^version = "\(.*\)"/\1/p' gleam.toml)
+          code=$(sed -n 's/^pub const version = "\(.*\)"/\1/p' src/gamqp.gleam)
+          if [ "$toml" != "$code" ]; then
+            echo "::error::gleam.toml has $toml but src/gamqp.gleam has $code"
+            exit 1
+          fi
+      - run: gleam format --check src test
+      - run: gleam deps download
+      - run: gleam test
+        env:
+          GAMQP_TEST_URI: amqp://guest:guest@localhost:5672
+
+  # Every push to main/master whose gleam.toml version has no tag yet
+  # publishes that version to Hex and creates the GitHub release.
+  release:
+    needs: test
+    if: github.event_name == 'push'
+    runs-on: ubuntu-latest
+    concurrency: release
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - name: Find out what to release
+        id: version
+        run: |
+          version=$(sed -n 's/^version = "\(.*\)"/\1/p' gleam.toml)
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          if git ls-remote --exit-code --tags origin "refs/tags/v$version" > /dev/null; then
+            echo "v$version is already released, nothing to do"
+            echo "tagged=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "tagged=false" >> "$GITHUB_OUTPUT"
+          fi
+          if curl -sf "https://hex.pm/api/packages/gamqp/releases/$version" > /dev/null; then
+            echo "on_hex=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "on_hex=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - uses: erlef/setup-beam@v1
+        if: steps.version.outputs.tagged == 'false'
+        with:
+          otp-version: ${{ env.OTP_VERSION }}
+          gleam-version: ${{ env.GLEAM_VERSION }}
+
+      - name: Publish to Hex
+        if: steps.version.outputs.tagged == 'false' && steps.version.outputs.on_hex == 'false'
+        run: gleam publish --yes
+        env:
+          HEXPM_API_KEY: ${{ secrets.HEXPM_API_KEY }}
+
+      - name: Create the GitHub release
+        if: steps.version.outputs.tagged == 'false'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          # Use the matching CHANGELOG section as release notes when there is one.
+          awk -v v="$VERSION" '
+            $0 ~ "^## v?" v "( |$)" { found = 1; next }
+            found && /^## / { exit }
+            found { print }
+          ' CHANGELOG.md > notes.md
+          if [ -s notes.md ]; then
+            gh release create "v$VERSION" --target "$GITHUB_SHA" --title "v$VERSION" --notes-file notes.md
+          else
+            gh release create "v$VERSION" --target "$GITHUB_SHA" --title "v$VERSION" --generate-notes
+          fi
