@@ -1,7 +1,8 @@
 //// Connections to an AMQP 0-9-1 broker.
 ////
 //// A connection belongs to the process that opened it: when that process
-//// exits, for any reason, the connection is closed. Losing the connection does
+//// exits, for any reason, the connection is closed. Open it in the process
+//// that should own it; it cannot be handed over. Losing the connection does
 //// not crash your process; calls start returning errors and consumers
 //// receive `Cancelled`. Monitor `pid(connection)` to reconnect.
 

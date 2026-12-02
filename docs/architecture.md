@@ -29,7 +29,8 @@ decoded as `Bytes`.
 Short strings (names, routing keys, most message properties) are plain
 octets on the wire. Ones that are not UTF-8 are read as Latin-1 rather
 than rejected: failing would close the connection and the same message
-would come back on every reconnect. Integers that do not fit their field
+would come back on every reconnect. Such a value does not round-trip:
+sent back, it is encoded as UTF-8 and names something else. Integers that do not fit their field
 are refused with `InvalidArgument` instead of wrapping around.
 
 ## Opening a connection
@@ -58,7 +59,10 @@ socket.
 
 The actor is linked to the caller and traps exits. When the owner exits,
 normally or not, the actor sends `connection.close` and runs the usual
-shutdown, so consumers in other processes still get `Cancelled`. When the
+shutdown, so consumers in other processes still get `Cancelled`. An exit
+signal from any other process does the same unless its reason is `normal`.
+Ownership cannot be handed over: open the connection in the process that
+should own it. When the
 broker or the network ends the connection, the actor stops normally, so
 the caller does not crash.
 
@@ -79,10 +83,9 @@ Each channel has a `ChannelState`:
   The broker answers a channel's synchronous methods in order, so each
   reply goes to the head of the queue. A `Hook` on the pending entry does
   the bookkeeping that has to happen at that moment: register the consumer
-  on `consume-ok`, drop it on `cancel-ok`, turn on confirm tracking on
-  `select-ok`. Confirm tracking is the exception: it starts when
-  `confirm.select` is written, because that is when the broker starts
-  numbering publishes.
+  on `consume-ok`, drop it on `cancel-ok`. Confirm tracking does not wait
+  for a reply: it starts when `confirm.select` is written, because that is
+  when the broker starts numbering publishes.
 - **`incoming`**: the content being reassembled. `deliver`, `return` and
   `get-ok` are followed by a header frame and then body frames up to the
   size the header announced. `get-ok` pops its pending caller first and
@@ -91,8 +94,12 @@ Each channel has a `ChannelState`:
   whenever its consumer goes away: client cancel, broker cancel (the queue
   was deleted), channel close or connection close. The process owning the
   subject is monitored: when it exits, the consumer is cancelled on the
-  broker (`basic.cancel` with nowait) so deliveries stop piling up
-  unacknowledged. A named subject has no fixed owner and is not monitored.
+  broker (`basic.cancel` with nowait) and the deliveries it had not acked,
+  including any still on their way, are rejected back to the queue. This is
+  why each consumer tracks its unacked delivery tags. A named subject has
+  no fixed owner and is not monitored. Everything the actor sends goes
+  through `notify`, which drops a message for a name nobody holds right
+  now; `process.send` would crash the connection instead.
 - **`confirms`**: the next publish sequence number, the unconfirmed set,
   and the callers waiting in `confirm.wait`. `ack`/`nack` with `multiple`
   remove every number up to the tag. Waiters are answered when the set

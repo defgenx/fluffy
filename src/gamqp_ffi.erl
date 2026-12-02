@@ -1,6 +1,7 @@
 -module(gamqp_ffi).
 -export([connect/4, send/2, recv/2, close/1, activate/1, set_owner/2,
-         classify/1, monotonic_ms/0, latin1_to_utf8/1]).
+         classify/1, monotonic_ms/0, latin1_to_utf8/1, subject_pid/1,
+         notify/2]).
 
 %% Sockets are tagged so one API covers plain TCP and TLS.
 
@@ -93,6 +94,20 @@ classify({ssl_error, _, Reason}) -> {socket_failed, format(Reason)};
 classify(_) -> not_socket.
 
 latin1_to_utf8(Bytes) -> unicode:characters_to_binary(Bytes, latin1).
+
+subject_pid({subject, Pid, _}) when is_pid(Pid) -> {ok, Pid};
+subject_pid(_) -> {error, nil}.
+
+%% Subjects are {subject, Pid, Tag} or {named_subject, Name}; messages are
+%% sent as {Tag, Message}, the name doubling as the tag.
+notify({subject, Pid, Tag}, Message) ->
+    Pid ! {Tag, Message},
+    nil;
+notify({named_subject, Name}, Message) ->
+    case whereis(Name) of
+        undefined -> nil;
+        Pid -> Pid ! {Name, Message}, nil
+    end.
 
 monotonic_ms() -> erlang:monotonic_time(millisecond).
 

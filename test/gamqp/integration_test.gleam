@@ -86,8 +86,7 @@ pub fn handshake_test() {
   assert connection.is_open(conn)
   let assert Ok(Nil) = connection.close(conn)
   let assert Ok(Nil) = connection.close(conn)
-  process.sleep(50)
-  assert !connection.is_open(conn)
+  assert eventually(fn() { !connection.is_open(conn) })
 }
 
 pub fn amqplain_test() {
@@ -421,6 +420,22 @@ pub fn names_too_long_are_rejected_test() {
   Nil
 }
 
+/// Retries `check` for up to two seconds.
+fn eventually(check: fn() -> Bool) -> Bool {
+  eventually_loop(check, 40)
+}
+
+fn eventually_loop(check: fn() -> Bool, attempts: Int) -> Bool {
+  case check(), attempts {
+    True, _ -> True
+    False, 0 -> False
+    False, _ -> {
+      process.sleep(50)
+      eventually_loop(check, attempts - 1)
+    }
+  }
+}
+
 pub fn consumer_is_cancelled_when_its_owner_exits_test() {
   use _, ch <- with_channel
   // Not auto-delete: cancelling the last consumer would delete the queue.
@@ -431,26 +446,34 @@ pub fn consumer_is_cancelled_when_its_owner_exits_test() {
       queue.DeclareOptions(..queue.temporary_options(), auto_delete: False),
     )
   let q = declared.name
-  let started = process.new_subject()
+  publish(ch, q, message.text("one"))
+  publish(ch, q, message.text("two"))
+  let received = process.new_subject()
   let pid =
     process.spawn_unlinked(fn() {
       let subject = process.new_subject()
       let assert Ok(_) =
         basic.consume(ch, queue: q, subject:, options: basic.consume_options())
-      process.send(started, Nil)
+      // Takes both messages and never acks them.
+      let assert Ok(event.Delivered(_)) = process.receive(subject, 2000)
+      let assert Ok(event.Delivered(_)) = process.receive(subject, 2000)
+      process.send(received, Nil)
       process.sleep_forever()
     })
-  let assert Ok(Nil) = process.receive(started, 2000)
+  let assert Ok(Nil) = process.receive(received, 5000)
   let assert Ok(declared) = queue.check(ch, q)
   assert declared.consumer_count == 1
+  assert declared.message_count == 0
 
   process.kill(pid)
-  process.sleep(100)
-  let assert Ok(declared) = queue.check(ch, q)
-  assert declared.consumer_count == 0
-  // Nothing is delivered into the dead mailbox any more.
-  publish(ch, q, message.text("still here"))
-  let assert Ok(Some(_)) = basic.get(ch, q, no_ack: True)
+  // The consumer is gone and its two deliveries are back in the queue,
+  // without waiting for the channel to close.
+  assert eventually(fn() {
+    let assert Ok(declared) = queue.check(ch, q)
+    declared.consumer_count == 0 && declared.message_count == 2
+  })
+  let assert Ok(Some(fetched)) = basic.get(ch, q, no_ack: True)
+  assert fetched.delivery.redelivered
 }
 
 pub fn closing_a_busy_channel_keeps_the_connection_test() {
@@ -479,8 +502,7 @@ pub fn connection_closes_when_its_owner_returns_test() {
     process.send(handoff, conn)
   })
   let assert Ok(conn) = process.receive(handoff, 5000)
-  process.sleep(200)
-  assert !connection.is_open(conn)
+  assert eventually(fn() { !connection.is_open(conn) })
 }
 
 pub fn consumers_hear_about_an_owner_crash_test() {
@@ -528,4 +550,43 @@ pub fn out_of_range_values_are_rejected_test() {
   let assert Error(core.InvalidArgument(_)) =
     basic.qos(ch, prefetch_count: -1, global: False)
   let assert Ok(Nil) = basic.qos(ch, prefetch_count: 65_535, global: False)
+}
+
+pub fn named_subject_consumer_survives_its_process_test() {
+  use _, ch <- with_channel
+  let q = temporary_queue(ch)
+  let name = process.new_name("gamqp_test_consumer")
+  let subject = process.named_subject(name)
+  let registered = process.new_subject()
+  let first =
+    process.spawn_unlinked(fn() {
+      let assert Ok(Nil) = process.register(process.self(), name)
+      process.send(registered, Nil)
+      process.sleep_forever()
+    })
+  let assert Ok(Nil) = process.receive(registered, 2000)
+  let options = basic.ConsumeOptions(..basic.consume_options(), no_ack: True)
+  let assert Ok(_) = basic.consume(ch, queue: q, subject:, options:)
+
+  // The process holding the name dies and this one takes the name over.
+  process.kill(first)
+  assert eventually(fn() { process.register(process.self(), name) == Ok(Nil) })
+  publish(ch, q, message.text("after restart"))
+  let delivery = next_delivery(subject)
+  assert delivery.payload == <<"after restart":utf8>>
+  let assert Ok(Nil) = process.unregister(name)
+}
+
+pub fn exit_signal_closes_the_connection_test() {
+  use config <- with_broker
+  let assert Ok(conn) = connection.open(config)
+  let assert Ok(ch) = channel.open(conn)
+  let q = temporary_queue(ch)
+  let subject = process.new_subject()
+  let assert Ok(tag) =
+    basic.consume(ch, queue: q, subject:, options: basic.consume_options())
+  process.send_abnormal_exit(connection.pid(conn), "stop")
+  let assert Ok(event.Cancelled(cancelled)) = process.receive(subject, 2000)
+  assert cancelled == tag
+  assert eventually(fn() { !connection.is_open(conn) })
 }

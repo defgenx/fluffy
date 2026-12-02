@@ -1,6 +1,6 @@
 import gamqp/amqp091/tls.{type TlsConfig}
 import gleam/dynamic.{type Dynamic}
-import gleam/erlang/process.{type Pid}
+import gleam/erlang/process.{type Pid, type Subject}
 import gleam/option.{type Option}
 
 pub type Socket
@@ -42,3 +42,8 @@ pub fn classify(message: Dynamic) -> SocketEvent
 
 @external(erlang, "gamqp_ffi", "monotonic_ms")
 pub fn now() -> Int
+
+/// The process a subject is tied to. Fails for a named subject, which
+/// belongs to whoever holds the name at the time.
+@external(erlang, "gamqp_ffi", "subject_pid")
+pub fn subject_pid(subject: Subject(a)) -> Result(Pid, Nil)

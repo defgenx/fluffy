@@ -3,6 +3,9 @@
 
 import gamqp/amqp091/message.{type Properties}
 
+/// Names and string properties that are not valid UTF-8 are read as
+/// Latin-1. They are fine to log or compare, but publishing to such a
+/// `routing_key` or `reply_to` will not reach the original name.
 pub type Delivery {
   Delivery(
     /// Empty for messages fetched with `basic.get`.

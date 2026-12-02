@@ -106,8 +106,9 @@ pub fn consume_options() -> ConsumeOptions {
 /// tag. `subject` also gets `Cancelled` when the consumer stops for any
 /// reason, so a receive loop knows when to end.
 ///
-/// The consumer is cancelled automatically when the process that created
-/// `subject` exits.
+/// When the process that created `subject` exits, the consumer is cancelled
+/// and its unacknowledged deliveries go back to the queue. A named subject
+/// is left alone, so a restarted process can pick up where it left off.
 pub fn consume(
   channel: Channel,
   queue queue: String,
