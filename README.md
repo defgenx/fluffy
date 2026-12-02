@@ -1,6 +1,6 @@
 # gamqp
 
-[![CI](https://github.com/defgenx/fluffy/actions/workflows/ci.yml/badge.svg?branch=master)](https://github.com/defgenx/fluffy/actions/workflows/ci.yml)
+[![CI](https://github.com/defgenx/gamqp/actions/workflows/ci.yml/badge.svg?branch=master)](https://github.com/defgenx/gamqp/actions/workflows/ci.yml)
 [![Package Version](https://img.shields.io/hexpm/v/gamqp)](https://hex.pm/packages/gamqp)
 [![Hex Docs](https://img.shields.io/badge/hex-docs-ffaff3)](https://hexdocs.pm/gamqp/)
 
@@ -130,4 +130,7 @@ included, so the first breaking change releases 1.0.0).
 
 Merging the release pull request tags `vX.Y.Z` and creates the GitHub release.
 Every push to `master` also publishes the version in `gleam.toml` to Hex if it
-is not there yet, which needs a `HEXPM_API_KEY` repository secret.
+is not there yet, using the `HEXPM_API_KEY` secret of the `Hex` environment.
+Hex holds releases published with a key until an owner approves them under
+Dashboard > Staged releases on hex.pm (2FA required, within seven days), so
+nothing is public before that.

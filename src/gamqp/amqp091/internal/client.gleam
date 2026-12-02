@@ -448,7 +448,7 @@ fn client_properties(name: Option(String)) -> Table {
     #("product", table.LongString("gamqp")),
     #("version", table.LongString(gamqp.version)),
     #("platform", table.LongString("Gleam on Erlang/OTP")),
-    #("information", table.LongString("https://github.com/defgenx/fluffy")),
+    #("information", table.LongString("https://github.com/defgenx/gamqp")),
     #("capabilities", table.Table(capabilities)),
   ]
   case name {
