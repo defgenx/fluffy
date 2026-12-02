@@ -112,12 +112,17 @@ connection.Config(
 ## Development
 
 ```sh
-docker run -d --rm --name gamqp-rabbitmq -p 5672:5672 rabbitmq:4
-GAMQP_TEST_URI=amqp://guest:guest@localhost:5672 gleam test
+scripts/test.sh
 ```
 
-Without `GAMQP_TEST_URI` only the unit tests run. How the client works
-inside is described in [docs/architecture.md](docs/architecture.md).
+This starts the brokers from `docker-compose.yml` (a plain one and one with
+a TLS listener and a throwaway CA) and runs the whole suite against them.
+Set `GAMQP_TEST_PORT` / `GAMQP_TEST_TLS_PORT` if 5672 or 5671 are taken.
+A bare `gleam test` runs only the unit tests. `docker compose down` stops
+the brokers.
+
+How the client works inside is described in
+[docs/architecture.md](docs/architecture.md).
 
 ## Releasing
 

@@ -3,6 +3,10 @@
 
 import gamqp/amqp091/message.{type Properties}
 
+/// Names and string properties are bytes on the wire. Bytes that are not
+/// valid UTF-8 show up as private-use characters (U+F780 to U+F7FF) and are
+/// sent back as the original bytes, so replying to `reply_to` or
+/// republishing to `routing_key` reaches the right place.
 pub type Delivery {
   Delivery(
     /// Empty for messages fetched with `basic.get`.

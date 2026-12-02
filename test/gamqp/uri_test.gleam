@@ -40,3 +40,9 @@ pub fn invalid_uris_test() {
   let assert Error(_) =
     connection.from_uri("amqp://localhost?auth_mechanism=magic")
 }
+
+pub fn ipv6_host_test() {
+  let assert Ok(config) = connection.from_uri("amqp://[::1]:5673/")
+  assert config.host == "::1"
+  assert config.port == 5673
+}

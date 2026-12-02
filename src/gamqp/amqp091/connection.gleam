@@ -1,7 +1,8 @@
 //// Connections to an AMQP 0-9-1 broker.
 ////
-//// A connection is a process linked to the one that opened it: if your
-//// process exits, the connection goes with it. Losing the connection does
+//// A connection belongs to the process that opened it: when that process
+//// exits, for any reason, the connection is closed. Open it in the process
+//// that should own it, or pass it on with `give_away`. Losing the connection does
 //// not crash your process; calls start returning errors and consumers
 //// receive `Cancelled`. Monitor `pid(connection)` to reconnect.
 
@@ -107,7 +108,12 @@ pub fn from_uri(value: String) -> Result(Config, String) {
   let config =
     Config(
       ..defaults,
-      host: option.unwrap(parsed.host, defaults.host),
+      host: case parsed.host {
+        None | Some("") -> defaults.host
+        // IPv6 literals come bracketed in URIs.
+        Some("[" <> rest) -> string.replace(rest, "]", "")
+        Some(host) -> host
+      },
       port: option.unwrap(parsed.port, default_port),
       username:,
       password:,
@@ -185,6 +191,13 @@ pub fn open(config: Config) -> Result(Connection, AmqpError) {
 /// Closes every channel and the connection. Closing twice is fine.
 pub fn close(connection: Connection) -> Result(Nil, AmqpError) {
   client.close(connection)
+}
+
+/// Makes `to` the owner: the connection now closes when that process
+/// exits, and no longer when the previous owner does. For a connection
+/// opened by a short-lived setup process and used by a long-lived one.
+pub fn give_away(connection: Connection, to to: Pid) -> Result(Nil, AmqpError) {
+  client.give_away(connection, to)
 }
 
 /// The connection process, for monitoring.

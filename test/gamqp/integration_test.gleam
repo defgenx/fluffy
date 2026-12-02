@@ -86,8 +86,7 @@ pub fn handshake_test() {
   assert connection.is_open(conn)
   let assert Ok(Nil) = connection.close(conn)
   let assert Ok(Nil) = connection.close(conn)
-  process.sleep(50)
-  assert !connection.is_open(conn)
+  assert eventually(fn() { !connection.is_open(conn) })
 }
 
 pub fn amqplain_test() {
@@ -419,4 +418,252 @@ pub fn names_too_long_are_rejected_test() {
   // Nothing was sent, so the channel is still usable.
   let _ = temporary_queue(ch)
   Nil
+}
+
+/// Retries `check` for up to two seconds.
+fn eventually(check: fn() -> Bool) -> Bool {
+  eventually_loop(check, 40)
+}
+
+fn eventually_loop(check: fn() -> Bool, attempts: Int) -> Bool {
+  case check(), attempts {
+    True, _ -> True
+    False, 0 -> False
+    False, _ -> {
+      process.sleep(50)
+      eventually_loop(check, attempts - 1)
+    }
+  }
+}
+
+pub fn consumer_is_cancelled_when_its_owner_exits_test() {
+  use _, ch <- with_channel
+  // Not auto-delete: cancelling the last consumer would delete the queue.
+  let assert Ok(declared) =
+    queue.declare(
+      ch,
+      "",
+      queue.DeclareOptions(..queue.temporary_options(), auto_delete: False),
+    )
+  let q = declared.name
+  publish(ch, q, message.text("one"))
+  publish(ch, q, message.text("two"))
+  let received = process.new_subject()
+  let pid =
+    process.spawn_unlinked(fn() {
+      let subject = process.new_subject()
+      let assert Ok(_) =
+        basic.consume(ch, queue: q, subject:, options: basic.consume_options())
+      // Takes both messages and never acks them.
+      let assert Ok(event.Delivered(_)) = process.receive(subject, 2000)
+      let assert Ok(event.Delivered(_)) = process.receive(subject, 2000)
+      process.send(received, Nil)
+      process.sleep_forever()
+    })
+  let assert Ok(Nil) = process.receive(received, 5000)
+  let assert Ok(declared) = queue.check(ch, q)
+  assert declared.consumer_count == 1
+  assert declared.message_count == 0
+
+  process.kill(pid)
+  // The consumer is gone and its two deliveries are back in the queue,
+  // without waiting for the channel to close.
+  assert eventually(fn() {
+    let assert Ok(declared) = queue.check(ch, q)
+    declared.consumer_count == 0 && declared.message_count == 2
+  })
+  let assert Ok(Some(fetched)) = basic.get(ch, q, no_ack: True)
+  assert fetched.delivery.redelivered
+}
+
+pub fn closing_a_busy_channel_keeps_the_connection_test() {
+  use conn, ch <- with_channel
+  let q = temporary_queue(ch)
+  list.each(range(1, 3000), fn(_) { publish(ch, q, message.text("flood")) })
+  let assert Ok(busy) = channel.open(conn)
+  let subject = process.new_subject()
+  let options = basic.ConsumeOptions(..basic.consume_options(), no_ack: True)
+  let assert Ok(_) = basic.consume(busy, queue: q, subject:, options:)
+  let assert Ok(event.Delivered(_)) = process.receive(subject, 2000)
+  // Deliveries are still streaming in when the close goes out.
+  let assert Ok(Nil) = channel.close(busy)
+  // Closing the consumer deleted the auto-delete queue; the other channel
+  // must still work.
+  let assert Error(core.ChannelClosed(404, _)) = queue.check(ch, q)
+  assert connection.is_open(conn)
+  let assert Ok(_) = channel.open(conn)
+}
+
+pub fn connection_closes_when_its_owner_returns_test() {
+  use config <- with_broker
+  let handoff = process.new_subject()
+  process.spawn_unlinked(fn() {
+    let assert Ok(conn) = connection.open(config)
+    process.send(handoff, conn)
+  })
+  let assert Ok(conn) = process.receive(handoff, 5000)
+  assert eventually(fn() { !connection.is_open(conn) })
+}
+
+pub fn consumers_hear_about_an_owner_crash_test() {
+  use config <- with_broker
+  let handoff = process.new_subject()
+  let deliveries = process.new_subject()
+  let owner =
+    process.spawn_unlinked(fn() {
+      let assert Ok(conn) = connection.open(config)
+      let assert Ok(ch) = channel.open(conn)
+      let assert Ok(declared) = queue.declare(ch, "", queue.temporary_options())
+      process.send(handoff, #(ch, declared.name))
+      process.sleep_forever()
+    })
+  let assert Ok(#(ch, q)) = process.receive(handoff, 5000)
+  let assert Ok(tag) =
+    basic.consume(
+      ch,
+      queue: q,
+      subject: deliveries,
+      options: basic.consume_options(),
+    )
+  process.kill(owner)
+  let assert Ok(event.Cancelled(cancelled)) = process.receive(deliveries, 2000)
+  assert cancelled == tag
+}
+
+pub fn concurrent_close_test() {
+  use config <- with_broker
+  let assert Ok(conn) = connection.open(config)
+  let done = process.new_subject()
+  list.each([1, 2, 3], fn(_) {
+    process.spawn(fn() { process.send(done, connection.close(conn)) })
+  })
+  list.each([1, 2, 3], fn(_) {
+    let assert Ok(Ok(Nil)) = process.receive(done, 5000)
+  })
+  assert !connection.is_open(conn)
+}
+
+pub fn out_of_range_values_are_rejected_test() {
+  use _, ch <- with_channel
+  let assert Error(core.InvalidArgument(_)) =
+    basic.qos(ch, prefetch_count: 70_000, global: False)
+  let assert Error(core.InvalidArgument(_)) =
+    basic.qos(ch, prefetch_count: -1, global: False)
+  let assert Ok(Nil) = basic.qos(ch, prefetch_count: 65_535, global: False)
+}
+
+pub fn named_subject_consumer_survives_its_process_test() {
+  use _, ch <- with_channel
+  let q = temporary_queue(ch)
+  let name = process.new_name("gamqp_test_consumer")
+  let subject = process.named_subject(name)
+  let registered = process.new_subject()
+  let first =
+    process.spawn_unlinked(fn() {
+      let assert Ok(Nil) = process.register(process.self(), name)
+      process.send(registered, Nil)
+      process.sleep_forever()
+    })
+  let assert Ok(Nil) = process.receive(registered, 2000)
+  let options = basic.ConsumeOptions(..basic.consume_options(), no_ack: True)
+  let assert Ok(_) = basic.consume(ch, queue: q, subject:, options:)
+
+  // The process holding the name dies and this one takes the name over.
+  process.kill(first)
+  assert eventually(fn() { process.register(process.self(), name) == Ok(Nil) })
+  publish(ch, q, message.text("after restart"))
+  let delivery = next_delivery(subject)
+  assert delivery.payload == <<"after restart":utf8>>
+  let assert Ok(Nil) = process.unregister(name)
+}
+
+pub fn exit_signal_closes_the_connection_test() {
+  use config <- with_broker
+  let assert Ok(conn) = connection.open(config)
+  let assert Ok(ch) = channel.open(conn)
+  let q = temporary_queue(ch)
+  let subject = process.new_subject()
+  let assert Ok(tag) =
+    basic.consume(ch, queue: q, subject:, options: basic.consume_options())
+  process.send_abnormal_exit(connection.pid(conn), "stop")
+  let assert Ok(event.Cancelled(cancelled)) = process.receive(subject, 2000)
+  assert cancelled == tag
+  assert eventually(fn() { !connection.is_open(conn) })
+}
+
+pub fn connection_can_be_given_away_test() {
+  use config <- with_broker
+  let handoff = process.new_subject()
+  let keeper = process.new_subject()
+  let new_owner =
+    process.spawn_unlinked(fn() {
+      let stop = process.new_subject()
+      process.send(keeper, stop)
+      process.receive_forever(stop)
+    })
+  let assert Ok(stop) = process.receive(keeper, 2000)
+  let opener =
+    process.spawn_unlinked(fn() {
+      let assert Ok(conn) = connection.open(config)
+      let assert Ok(Nil) = connection.give_away(conn, to: new_owner)
+      process.send(handoff, conn)
+    })
+  let assert Ok(conn) = process.receive(handoff, 5000)
+  assert eventually(fn() { !process.is_alive(opener) })
+  // The opener is gone and the connection is still usable.
+  let assert Ok(ch) = channel.open(conn)
+  let assert Ok(Nil) = channel.close(ch)
+  // It follows its new owner.
+  process.send(stop, Nil)
+  assert eventually(fn() { !connection.is_open(conn) })
+}
+
+pub fn calls_racing_a_channel_close_get_an_answer_test() {
+  use conn, ch <- with_channel
+  let assert Ok(shared) = channel.open(conn)
+  let q = temporary_queue(ch)
+  let results = process.new_subject()
+  let workers = range(1, 8)
+  list.each(workers, fn(_) {
+    process.spawn(fn() {
+      let outcomes =
+        list.map(range(1, 50), fn(_) { exchange.check(shared, "amq.direct") })
+      process.send(results, outcomes)
+    })
+  })
+  let assert Ok(Nil) = channel.close(shared)
+  list.each(workers, fn(_) {
+    let assert Ok(outcomes) = process.receive(results, 5000)
+    // Each call either made it before the close or was refused: none is
+    // left hanging, and none gets someone else's reply.
+    assert list.all(outcomes, fn(outcome) {
+      outcome == Ok(Nil) || outcome == Error(core.NotOpen)
+    })
+  })
+  let assert Ok(_) = queue.check(ch, q)
+}
+
+pub fn non_utf8_properties_round_trip_test() {
+  use _, ch <- with_channel
+  // What a property set from raw bytes (r, 0xE9, p) by another client looks
+  // like once delivered.
+  let odd = "r\u{F7E9}p"
+  let q = temporary_queue(ch)
+  let sent =
+    message.text("odd")
+    |> message.correlation_id(odd)
+    |> message.message_id(odd)
+  publish(ch, q, sent)
+  let assert Ok(Some(fetched)) = basic.get(ch, q, no_ack: True)
+  assert fetched.delivery.properties == sent.properties
+}
+
+pub fn broker_refuses_non_utf8_names_test() {
+  use config <- with_broker
+  let assert Ok(conn) = connection.open(config)
+  let assert Ok(ch) = channel.open(conn)
+  // RabbitMQ 4 only takes UTF-8 names. The 501 shows the raw byte went out
+  // rather than the escape character, which is valid UTF-8.
+  let assert Error(core.ConnectionClosed(501, _)) =
+    queue.declare(ch, "r\u{F7E9}p", queue.temporary_options())
 }
