@@ -1,5 +1,6 @@
 //// TLS tests. They run only when GAMQP_TEST_TLS_URI points to a TLS listener
-//// whose certificate is issued for `localhost` by the CA in GAMQP_TEST_CA.
+//// whose certificate, from the CA in GAMQP_TEST_CA, names `localhost` and
+//// 127.0.0.2 only (see docker/generate-certs.sh).
 
 import gamqp/amqp091/connection
 import gamqp/amqp091/core
@@ -70,5 +71,21 @@ pub fn unverified_connection_test() {
   use config, _ <- with_tls_broker
   let assert Ok(conn) =
     connection.open(connection.Config(..config, tls: Some(tls.unverified())))
+  let assert Ok(Nil) = connection.close(conn)
+}
+
+pub fn ip_server_name_is_checked_test() {
+  use config, ca <- with_tls_broker
+  let assert Some(t) = trusting(config, ca).tls
+  let named = fn(name) {
+    connection.Config(
+      ..config,
+      tls: Some(tls.TlsConfig(..t, server_name: Some(name))),
+    )
+  }
+  // The certificate names 127.0.0.2 but not 127.0.0.1.
+  let assert Error(core.ConnectionFailed(_)) =
+    connection.open(named("127.0.0.1"))
+  let assert Ok(conn) = connection.open(named("127.0.0.2"))
   let assert Ok(Nil) = connection.close(conn)
 }

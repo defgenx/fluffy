@@ -11,7 +11,8 @@ pub type TlsConfig {
     /// Client certificate and key, for mutual TLS or the EXTERNAL mechanism.
     certificate_file: Option(String),
     key_file: Option(String),
-    /// Name sent for SNI and checked against the certificate. Defaults to the host.
+    /// Name sent for SNI and checked against the certificate. Defaults to
+    /// the host. An IP address is checked but not sent, as SNI has no IPs.
     server_name: Option(String),
   )
 }

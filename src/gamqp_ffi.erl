@@ -26,7 +26,18 @@ do_connect(Host, Port, Tls, Timeout) ->
             case application:ensure_all_started(ssl) of
                 {ok, _} ->
                     Opts = Base ++ tls_options(HostStr, Config),
-                    wrap(gamqp_ssl, ssl:connect(HostStr, Port, Opts, Timeout));
+                    case ssl:connect(HostStr, Port, Opts, Timeout) of
+                        {ok, Socket} ->
+                            case check_ip_name(Socket, Config) of
+                                ok ->
+                                    {ok, {gamqp_ssl, Socket}};
+                                {error, Why} ->
+                                    ssl:close(Socket),
+                                    {error, Why}
+                            end;
+                        {error, Reason} ->
+                            {error, format(Reason)}
+                    end;
                 {error, Reason} ->
                     {error, format(Reason)}
             end
@@ -37,11 +48,13 @@ tls_options(Host, {tls_config, Verify, CaFile, CertFile, KeyFile, ServerName}) -
         {some, Name} -> binary_to_list(Name);
         none -> Host
     end,
-    %% No SNI for an IP address: ssl then checks the certificate against the
-    %% IP itself. `{server_name_indication, disable}` would skip the check.
-    SniOpts = case inet:parse_address(Sni) of
-        {ok, _} -> [];
-        {error, _} -> [{server_name_indication, Sni}]
+    %% No SNI for an IP host: ssl then checks the certificate against the IP
+    %% it connects to. An IP given as server name is not something ssl can
+    %% check, so its own check is disabled and check_ip_name/2 does it.
+    SniOpts = case {inet:parse_address(Sni), ServerName} of
+        {{ok, _}, none} -> [];
+        {{ok, _}, {some, _}} -> [{server_name_indication, disable}];
+        {{error, _}, _} -> [{server_name_indication, Sni}]
     end,
     VerifyOpts = case Verify of
         true ->
@@ -65,6 +78,26 @@ tls_options(Host, {tls_config, Verify, CaFile, CertFile, KeyFile, ServerName}) -
         none -> []
     end,
     SniOpts ++ VerifyOpts ++ Cert ++ Key.
+
+%% Checks the peer certificate against an IP address given as server name.
+check_ip_name(Socket, {tls_config, true, _, _, _, {some, Name}}) ->
+    case inet:parse_address(binary_to_list(Name)) of
+        {ok, Ip} ->
+            case ssl:peercert(Socket) of
+                {ok, Cert} ->
+                    case public_key:pkix_verify_hostname(Cert, [{ip, Ip}]) of
+                        true -> ok;
+                        false ->
+                            {error, <<"the broker certificate is not valid for ", Name/binary>>}
+                    end;
+                {error, Reason} ->
+                    {error, format(Reason)}
+            end;
+        {error, _} ->
+            ok
+    end;
+check_ip_name(_Socket, _Config) ->
+    ok.
 
 wrap(Tag, {ok, Socket}) -> {ok, {Tag, Socket}};
 wrap(_Tag, {error, Reason}) -> {error, format(Reason)}.
