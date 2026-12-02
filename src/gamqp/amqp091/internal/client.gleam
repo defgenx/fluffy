@@ -90,6 +90,7 @@ pub opaque type Message {
   ForceClose
   ConsumerOwnerDown(process.Down)
   LinkedExit(process.ExitMessage)
+  GiveAway(to: Pid, reply: Subject(Result(Nil, AmqpError)))
   OpenChannel(reply: Subject(Result(Channel, AmqpError)))
   Call(
     channel: Channel,
@@ -624,6 +625,10 @@ pub fn update_secret(
   request(conn, conn.call_timeout, UpdateSecret(secret, reason, _))
 }
 
+pub fn give_away(conn: Connection, to: Pid) -> Result(Nil, AmqpError) {
+  request(conn, conn.call_timeout, GiveAway(to, _))
+}
+
 pub fn close(conn: Connection) -> Result(Nil, AmqpError) {
   // The connection process gives up on close-ok after call_timeout.
   case request(conn, conn.call_timeout + 5000, CloseConnection) {
@@ -699,6 +704,16 @@ fn handle(state: State, msg: Message) -> actor.Next(State, Message) {
           shutdown(state, NotOpen)
         }
       }
+
+    // Link the new owner before letting go of the old one, so there is no
+    // moment without an owner. A dead `to` answers the link with an exit
+    // message, which closes the connection like any owner exit.
+    GiveAway(to, reply) -> {
+      process.link(to)
+      process.unlink(state.owner)
+      notify(reply, Ok(Nil))
+      actor.continue(State(..state, owner: to))
+    }
 
     CloseConnection(reply) -> {
       case state.closing {

@@ -61,8 +61,8 @@ The actor is linked to the caller and traps exits. When the owner exits,
 normally or not, the actor sends `connection.close` and runs the usual
 shutdown, so consumers in other processes still get `Cancelled`. An exit
 signal from any other process does the same unless its reason is `normal`.
-Ownership cannot be handed over: open the connection in the process that
-should own it. When the
+`connection.give_away` moves ownership: the actor links the new owner,
+then unlinks the old one. When the
 broker or the network ends the connection, the actor stops normally, so
 the caller does not crash.
 
