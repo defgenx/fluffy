@@ -31,5 +31,5 @@
 // release-please rewrites the version between these markers.
 // x-release-please-start-version
 /// The library version, also sent to the broker in the client properties.
-pub const version = "0.1.0"
+pub const version = "0.1.1"
 // x-release-please-end
