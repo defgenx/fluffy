@@ -192,8 +192,41 @@ fn string_of(n: Int) -> String {
   s
 }
 
-pub fn non_utf8_short_strings_are_read_as_latin1_test() {
-  let assert Ok(#("ÿþ", <<>>)) = codec.shortstr(<<2, 0xFF, 0xFE>>)
+pub fn short_strings_round_trip_any_bytes_test() {
+  let samples = [
+    <<>>,
+    <<"plain":utf8>>,
+    <<"héllo wörld":utf8>>,
+    <<0xFF, 0xFE>>,
+    <<"r":utf8, 0xE9, "p":utf8>>,
+    // A truncated multi-byte sequence.
+    <<"a":utf8, 0xE2, 0x82>>,
+    // The escape characters themselves, U+F7E9 and U+F780.
+    <<0xEF, 0x9F, 0xA9, 0xEF, 0x9E, 0x80>>,
+    <<0xEF, 0x9F>>,
+    <<0x80, "x":utf8, 0xEF, 0x9E, 0x80, 0xC3>>,
+  ]
+  list.each(samples, fn(bytes) {
+    let wire = <<{ bit_array.byte_size(bytes) }:size(8), bytes:bits>>
+    let assert Ok(#(decoded, <<>>)) = codec.shortstr(wire)
+    // Always a valid String.
+    let assert Ok(_) = bit_array.to_string(<<decoded:utf8>>)
+    let assert Ok(encoded) = codec.short_string(decoded)
+    assert encoded == wire
+  })
+}
+
+pub fn valid_utf8_is_left_alone_test() {
+  let assert Ok(#("héllo", <<>>)) = codec.shortstr(<<6, "héllo":utf8>>)
+  let assert Ok(#(odd, <<>>)) = codec.shortstr(<<3, "r":utf8, 0xE9, "p":utf8>>)
+  assert odd == "r\u{F7E9}p"
+}
+
+pub fn short_string_limit_counts_wire_bytes_test() {
+  // 255 escaped bytes are 765 bytes of String but 255 on the wire.
+  let bytes = bit_array.concat(list.repeat(<<0xFF>>, 255))
+  let assert Ok(#(decoded, <<>>)) = codec.shortstr(<<255, bytes:bits>>)
+  let assert Ok(_) = codec.short_string(decoded)
 }
 
 pub fn integers_must_fit_their_field_test() {

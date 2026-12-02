@@ -27,11 +27,19 @@ accepts the spec's `U` and `L`. A long string that is not valid UTF-8 is
 decoded as `Bytes`.
 
 Short strings (names, routing keys, most message properties) are plain
-octets on the wire. Ones that are not UTF-8 are read as Latin-1 rather
-than rejected: failing would close the connection and the same message
-would come back on every reconnect. Such a value does not round-trip:
-sent back, it is encoded as UTF-8 and names something else. Integers that do not fit their field
-are refused with `InvalidArgument` instead of wrapping around.
+octets on the wire. Rejecting ones that are not UTF-8 would close the
+connection, and the same message would come back on every reconnect.
+Instead each byte that is not part of valid UTF-8 is decoded as the
+private-use character U+F700 + byte (U+F780 to U+F7FF) and encoded back
+to that byte, so a routing key or `reply_to` taken from a delivery names
+the same thing when it is used to publish. A real occurrence of those
+characters is escaped byte by byte, which keeps the mapping one-to-one;
+the cost is that a String built by hand with one of them is sent as a raw
+byte. RabbitMQ 4 passes such bytes through in message properties but
+refuses them in names (queues, exchanges, routing keys) with a 501.
+
+Integers that do not fit their field are refused with `InvalidArgument`
+instead of wrapping around.
 
 ## Opening a connection
 

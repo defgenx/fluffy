@@ -58,7 +58,7 @@ fn unsigned(v: Int, bits: Int) -> Result(BitArray, String) {
 }
 
 pub fn short_string(s: String) -> Result(BitArray, String) {
-  let b = <<s:utf8>>
+  let b = unescape_bytes(s)
   case bit_array.byte_size(b) {
     n if n <= 255 -> Ok(<<n:size(8), b:bits>>)
     n ->
@@ -161,21 +161,20 @@ pub fn longlong(bits: BitArray) -> Decoded(Int) {
 }
 
 /// Short strings are plain octets on the wire. Bytes that are not UTF-8 are
-/// read as Latin-1 so that one odd property cannot make a message
-/// undeliverable.
+/// kept as escape characters (see `gamqp_ffi:escape_bytes/1`) so the value
+/// is a real String and still encodes back to the same bytes.
 pub fn shortstr(bits: BitArray) -> Decoded(String) {
   case bits {
-    <<n:size(8), s:bytes-size(n), rest:bytes>> ->
-      case bit_array.to_string(s) {
-        Ok(s) -> Ok(#(s, rest))
-        Error(Nil) -> Ok(#(latin1_to_string(s), rest))
-      }
+    <<n:size(8), s:bytes-size(n), rest:bytes>> -> Ok(#(escape_bytes(s), rest))
     _ -> Error(Nil)
   }
 }
 
-@external(erlang, "gamqp_ffi", "latin1_to_utf8")
-fn latin1_to_string(bytes: BitArray) -> String
+@external(erlang, "gamqp_ffi", "escape_bytes")
+fn escape_bytes(bytes: BitArray) -> String
+
+@external(erlang, "gamqp_ffi", "unescape_bytes")
+fn unescape_bytes(string: String) -> BitArray
 
 pub fn longstr(bits: BitArray) -> Decoded(BitArray) {
   case bits {

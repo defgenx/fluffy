@@ -642,3 +642,28 @@ pub fn calls_racing_a_channel_close_get_an_answer_test() {
   })
   let assert Ok(_) = queue.check(ch, q)
 }
+
+pub fn non_utf8_properties_round_trip_test() {
+  use _, ch <- with_channel
+  // What a property set from raw bytes (r, 0xE9, p) by another client looks
+  // like once delivered.
+  let odd = "r\u{F7E9}p"
+  let q = temporary_queue(ch)
+  let sent =
+    message.text("odd")
+    |> message.correlation_id(odd)
+    |> message.message_id(odd)
+  publish(ch, q, sent)
+  let assert Ok(Some(fetched)) = basic.get(ch, q, no_ack: True)
+  assert fetched.delivery.properties == sent.properties
+}
+
+pub fn broker_refuses_non_utf8_names_test() {
+  use config <- with_broker
+  let assert Ok(conn) = connection.open(config)
+  let assert Ok(ch) = channel.open(conn)
+  // RabbitMQ 4 only takes UTF-8 names. The 501 shows the raw byte went out
+  // rather than the escape character, which is valid UTF-8.
+  let assert Error(core.ConnectionClosed(501, _)) =
+    queue.declare(ch, "r\u{F7E9}p", queue.temporary_options())
+}

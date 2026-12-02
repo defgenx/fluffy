@@ -1,6 +1,6 @@
 -module(gamqp_ffi).
 -export([connect/4, send/2, recv/2, close/1, activate/1, set_owner/2,
-         classify/1, monotonic_ms/0, latin1_to_utf8/1, subject_pid/1,
+         classify/1, monotonic_ms/0, escape_bytes/1, unescape_bytes/1, subject_pid/1,
          notify/2]).
 
 %% Sockets are tagged so one API covers plain TCP and TLS.
@@ -126,7 +126,43 @@ classify({tcp_error, _, Reason}) -> {socket_failed, format(Reason)};
 classify({ssl_error, _, Reason}) -> {socket_failed, format(Reason)};
 classify(_) -> not_socket.
 
-latin1_to_utf8(Bytes) -> unicode:characters_to_binary(Bytes, latin1).
+%% Short strings are octets on the wire but Strings in Gleam. A byte that is
+%% not part of valid UTF-8 becomes the private-use character U+F700 + byte
+%% (U+F780..U+F7FF), and unescape_bytes/1 turns it back, so any byte string
+%% survives a round trip. Those characters are escaped byte by byte when
+%% they occur for real, which keeps the mapping one-to-one.
+escape_bytes(Bytes) ->
+    case needs_escape(Bytes) of
+        false -> Bytes;
+        true -> escape(Bytes, <<>>)
+    end.
+
+needs_escape(Bytes) ->
+    unicode:characters_to_binary(Bytes) =/= Bytes orelse has_escapes(Bytes).
+
+%% U+F780..U+F7FF encode as EF 9E xx or EF 9F xx.
+has_escapes(Bytes) ->
+    binary:match(Bytes, [<<16#EF, 16#9E>>, <<16#EF, 16#9F>>]) =/= nomatch.
+
+escape(<<>>, Acc) ->
+    Acc;
+escape(<<C/utf8, Rest/binary>>, Acc) when C < 16#F780; C > 16#F7FF ->
+    escape(Rest, <<Acc/binary, C/utf8>>);
+escape(<<Byte, Rest/binary>>, Acc) ->
+    escape(Rest, <<Acc/binary, (16#F700 + Byte)/utf8>>).
+
+unescape_bytes(String) ->
+    case has_escapes(String) of
+        false -> String;
+        true -> unescape(String, <<>>)
+    end.
+
+unescape(<<>>, Acc) ->
+    Acc;
+unescape(<<C/utf8, Rest/binary>>, Acc) when C >= 16#F780, C =< 16#F7FF ->
+    unescape(Rest, <<Acc/binary, (C - 16#F700)>>);
+unescape(<<C/utf8, Rest/binary>>, Acc) ->
+    unescape(Rest, <<Acc/binary, C/utf8>>).
 
 subject_pid({subject, Pid, _}) when is_pid(Pid) -> {ok, Pid};
 subject_pid(_) -> {error, nil}.
