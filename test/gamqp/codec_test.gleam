@@ -191,3 +191,13 @@ fn string_of(n: Int) -> String {
     bit_array.to_string(bit_array.concat(list.repeat(<<"a":utf8>>, n)))
   s
 }
+
+pub fn non_utf8_short_strings_are_read_as_latin1_test() {
+  let assert Ok(#("ÿþ", <<>>)) = codec.shortstr(<<2, 0xFF, 0xFE>>)
+}
+
+pub fn integers_must_fit_their_field_test() {
+  let assert Error(_) = codec.encode([codec.Short(65_536)])
+  let assert Error(_) = codec.encode([codec.Octet(-1)])
+  let assert Ok(<<255, 255>>) = codec.encode([codec.Short(65_535)])
+}

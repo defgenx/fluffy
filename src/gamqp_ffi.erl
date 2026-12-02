@@ -1,12 +1,23 @@
 -module(gamqp_ffi).
 -export([connect/4, send/2, recv/2, close/1, activate/1, set_owner/2,
-         classify/1, monotonic_ms/0]).
+         classify/1, monotonic_ms/0, latin1_to_utf8/1]).
 
 %% Sockets are tagged so one API covers plain TCP and TLS.
 
 connect(Host, Port, Tls, Timeout) ->
+    %% Anything raised while building options (a missing CA store, say) must
+    %% come back as an error, not crash the caller.
+    try do_connect(Host, Port, Tls, Timeout)
+    catch _:Reason -> {error, format(Reason)}
+    end.
+
+do_connect(Host, Port, Tls, Timeout) ->
     HostStr = binary_to_list(Host),
-    Base = [binary, {packet, raw}, {active, false}, {nodelay, true}, {keepalive, true}],
+    Family = case inet:parse_ipv6strict_address(HostStr) of
+        {ok, _} -> [inet6];
+        {error, _} -> []
+    end,
+    Base = Family ++ [binary, {packet, raw}, {active, false}, {nodelay, true}, {keepalive, true}],
     case Tls of
         none ->
             wrap(gamqp_tcp, gen_tcp:connect(HostStr, Port, Base, Timeout));
@@ -80,6 +91,8 @@ classify({ssl_closed, _}) -> socket_closed;
 classify({tcp_error, _, Reason}) -> {socket_failed, format(Reason)};
 classify({ssl_error, _, Reason}) -> {socket_failed, format(Reason)};
 classify(_) -> not_socket.
+
+latin1_to_utf8(Bytes) -> unicode:characters_to_binary(Bytes, latin1).
 
 monotonic_ms() -> erlang:monotonic_time(millisecond).
 

@@ -32,14 +32,28 @@ pub fn encode(fields: List(Field)) -> Result(BitArray, String) {
 
 fn encode_field(field: Field) -> Result(BitArray, String) {
   case field {
-    Octet(v) -> Ok(<<v:size(8)>>)
-    Short(v) -> Ok(<<v:size(16)>>)
-    Long(v) -> Ok(<<v:size(32)>>)
-    LongLong(v) -> Ok(<<v:size(64)>>)
+    Octet(v) -> unsigned(v, 8)
+    Short(v) -> unsigned(v, 16)
+    Long(v) -> unsigned(v, 32)
+    LongLong(v) -> unsigned(v, 64)
     ShortStr(s) -> short_string(s)
     LongStr(b) -> Ok(long_string(b))
     Bits(bits) -> Ok(<<pack_bits(bits, 0, 0):size(8)>>)
     FieldTable(t) -> encode_table(t)
+  }
+}
+
+/// Refuses values that would silently wrap around on the wire.
+fn unsigned(v: Int, bits: Int) -> Result(BitArray, String) {
+  case v >= 0 && v < int.bitwise_shift_left(1, bits) {
+    True -> Ok(<<v:size(bits)>>)
+    False ->
+      Error(
+        int.to_string(v)
+        <> " does not fit in an unsigned "
+        <> int.to_string(bits)
+        <> "-bit field",
+      )
   }
 }
 
@@ -146,15 +160,22 @@ pub fn longlong(bits: BitArray) -> Decoded(Int) {
   }
 }
 
+/// Short strings are plain octets on the wire. Bytes that are not UTF-8 are
+/// read as Latin-1 so that one odd property cannot make a message
+/// undeliverable.
 pub fn shortstr(bits: BitArray) -> Decoded(String) {
   case bits {
-    <<n:size(8), s:bytes-size(n), rest:bytes>> -> {
-      use s <- result.map(bit_array.to_string(s))
-      #(s, rest)
-    }
+    <<n:size(8), s:bytes-size(n), rest:bytes>> ->
+      case bit_array.to_string(s) {
+        Ok(s) -> Ok(#(s, rest))
+        Error(Nil) -> Ok(#(latin1_to_string(s), rest))
+      }
     _ -> Error(Nil)
   }
 }
+
+@external(erlang, "gamqp_ffi", "latin1_to_utf8")
+fn latin1_to_string(bytes: BitArray) -> String
 
 pub fn longstr(bits: BitArray) -> Decoded(BitArray) {
   case bits {
