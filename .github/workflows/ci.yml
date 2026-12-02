@@ -59,8 +59,12 @@ jobs:
           docker run -d --name rabbitmq-tls -p 5671:5671 \
             -v "$PWD:/certs:ro" -v "$PWD/tls.conf:/etc/rabbitmq/conf.d/90-tls.conf:ro" \
             rabbitmq:4
+          # Probe from outside: a `docker exec` as root during boot creates the
+          # Erlang cookie with the wrong owner and the broker then fails to start.
           for _ in $(seq 1 60); do
-            docker exec rabbitmq-tls rabbitmq-diagnostics -q check_port_listener 5671 && exit 0
+            if openssl s_client -connect localhost:5671 -CAfile ca.pem < /dev/null > /dev/null 2>&1; then
+              exit 0
+            fi
             sleep 2
           done
           docker logs rabbitmq-tls
