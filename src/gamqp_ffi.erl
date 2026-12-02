@@ -25,8 +25,10 @@ tls_options(Host, {tls_config, Verify, CaFile, CertFile, KeyFile, ServerName}) -
         {some, Name} -> binary_to_list(Name);
         none -> Host
     end,
+    %% No SNI for an IP address: ssl then checks the certificate against the
+    %% IP itself. `{server_name_indication, disable}` would skip the check.
     SniOpts = case inet:parse_address(Sni) of
-        {ok, _} -> [{server_name_indication, disable}];
+        {ok, _} -> [];
         {error, _} -> [{server_name_indication, Sni}]
     end,
     VerifyOpts = case Verify of
