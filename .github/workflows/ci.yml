@@ -14,67 +14,18 @@ env:
 jobs:
   test:
     runs-on: ubuntu-latest
-    services:
-      rabbitmq:
-        image: rabbitmq:4
-        ports:
-          - 5672:5672
-        options: >-
-          --health-cmd "rabbitmq-diagnostics -q ping"
-          --health-interval 5s
-          --health-timeout 10s
-          --health-retries 20
     steps:
       - uses: actions/checkout@v7
       - uses: erlef/setup-beam@v1
         with:
           otp-version: ${{ env.OTP_VERSION }}
           gleam-version: ${{ env.GLEAM_VERSION }}
-      - name: Check the version is the same everywhere
-        run: |
-          toml=$(sed -n 's/^version = "\(.*\)"/\1/p' gleam.toml)
-          code=$(sed -n 's/^pub const version = "\(.*\)"/\1/p' src/gamqp.gleam)
-          if [ "$toml" != "$code" ]; then
-            echo "::error::gleam.toml has $toml but src/gamqp.gleam has $code"
-            exit 1
-          fi
+      - run: scripts/check-version.sh
       - run: gleam format --check src test
-      # A second broker with a TLS listener, using a throwaway CA. It is
-      # started here rather than as a service so it can mount the certificates.
-      - name: Start a TLS broker
-        run: |
-          mkdir -p "$RUNNER_TEMP/tls" && cd "$RUNNER_TEMP/tls"
-          openssl req -x509 -newkey rsa:2048 -nodes -days 1 -subj "/CN=gamqp test CA" -keyout ca.key -out ca.pem
-          openssl req -newkey rsa:2048 -nodes -subj "/CN=localhost" -keyout server.key -out server.csr
-          printf "subjectAltName=DNS:localhost\n" > ext.cnf
-          openssl x509 -req -in server.csr -CA ca.pem -CAkey ca.key -CAcreateserial -days 1 -extfile ext.cnf -out server.pem
-          chmod 644 ./*.pem ./*.key
-          printf '%s\n' \
-            "listeners.ssl.default = 5671" \
-            "ssl_options.cacertfile = /certs/ca.pem" \
-            "ssl_options.certfile = /certs/server.pem" \
-            "ssl_options.keyfile = /certs/server.key" \
-            "ssl_options.verify = verify_none" \
-            "ssl_options.fail_if_no_peer_cert = false" > tls.conf
-          docker run -d --name rabbitmq-tls -p 5671:5671 \
-            -v "$PWD:/certs:ro" -v "$PWD/tls.conf:/etc/rabbitmq/conf.d/90-tls.conf:ro" \
-            rabbitmq:4
-          # Probe from outside: a `docker exec` as root during boot creates the
-          # Erlang cookie with the wrong owner and the broker then fails to start.
-          for _ in $(seq 1 60); do
-            if openssl s_client -connect localhost:5671 -CAfile ca.pem < /dev/null > /dev/null 2>&1; then
-              exit 0
-            fi
-            sleep 2
-          done
-          docker logs rabbitmq-tls
-          exit 1
-      - run: gleam deps download
-      - run: gleam test
-        env:
-          GAMQP_TEST_URI: amqp://guest:guest@localhost:5672
-          GAMQP_TEST_TLS_URI: amqps://guest:guest@localhost:5671
-          GAMQP_TEST_CA: ${{ runner.temp }}/tls/ca.pem
+      # Starts the brokers from docker-compose.yml and runs the suite.
+      - run: scripts/test.sh
+      - if: failure()
+        run: docker compose logs
 
   # Opens or updates the release pull request; merging it tags vX.Y.Z and
   # creates the GitHub release.
@@ -105,47 +56,10 @@ jobs:
       contents: read
     steps:
       - uses: actions/checkout@v7
-      - name: Find out what to publish
-        id: version
-        run: |
-          version=$(sed -n 's/^version = "\(.*\)"/\1/p' gleam.toml)
-          echo "version=$version" >> "$GITHUB_OUTPUT"
-          if curl -sf "https://hex.pm/api/packages/gamqp/releases/$version" > /dev/null; then
-            echo "on_hex=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "on_hex=false" >> "$GITHUB_OUTPUT"
-          fi
-
       - uses: erlef/setup-beam@v1
-        if: steps.version.outputs.on_hex == 'false'
         with:
           otp-version: ${{ env.OTP_VERSION }}
           gleam-version: ${{ env.GLEAM_VERSION }}
-
-      - name: Publish to Hex
-        if: steps.version.outputs.on_hex == 'false'
+      - run: scripts/publish.sh
         env:
           HEXPM_API_KEY: ${{ secrets.HEXPM_API_KEY }}
-          VERSION: ${{ steps.version.outputs.version }}
-        run: |
-          if [ -z "$HEXPM_API_KEY" ]; then
-            echo "::error::the HEXPM_API_KEY secret is not set"
-            exit 1
-          fi
-          # gleam publish asks this for 0.x versions, and --yes does not answer it.
-          # It also exits 0 when it decides not to publish, so read its output.
-          set +e
-          echo "I am not using semantic versioning" | gleam publish --yes 2>&1 | tee publish.log
-          status=${PIPESTATUS[1]}
-          set -e
-          # Releases published with a key wait for approval on hex.pm, and stay
-          # invisible until then. A second attempt while one waits is refused.
-          if grep -q '"staged_release"' publish.log; then
-            echo "::warning::gamqp $VERSION is already waiting for approval on hex.pm (Dashboard > Staged releases)"
-            exit 0
-          fi
-          if [ "$status" -ne 0 ] || ! grep -q "Published package" publish.log; then
-            echo "::error::gamqp $VERSION was not published"
-            exit 1
-          fi
-          echo "::notice::gamqp $VERSION is staged; approve it on hex.pm (Dashboard > Staged releases) to make it public"

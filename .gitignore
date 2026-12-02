@@ -9,3 +9,7 @@ erl_crash.dump
 
 # Bin dir
 bin
+
+# Test certificates and publish output
+docker/certs
+publish.log

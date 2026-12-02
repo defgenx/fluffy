@@ -1,0 +1,37 @@
+# Brokers for the integration tests: `scripts/test.sh` starts them.
+x-healthcheck: &healthcheck
+  interval: 2s
+  timeout: 5s
+  retries: 60
+
+services:
+  rabbitmq:
+    image: rabbitmq:4
+    ports:
+      - "${GAMQP_TEST_PORT:-5672}:5672"
+    healthcheck:
+      # A plain connect: running rabbitmq-diagnostics as root while the broker
+      # boots creates its Erlang cookie with the wrong owner.
+      test: ["CMD", "bash", "-c", "exec 3<>/dev/tcp/127.0.0.1/5672"]
+      <<: *healthcheck
+
+  # Writes a throwaway CA and a certificate for localhost to docker/certs.
+  certs:
+    image: alpine/openssl
+    entrypoint: ["sh", "/docker/generate-certs.sh"]
+    volumes:
+      - ./docker:/docker
+
+  rabbitmq-tls:
+    image: rabbitmq:4
+    depends_on:
+      certs:
+        condition: service_completed_successfully
+    ports:
+      - "${GAMQP_TEST_TLS_PORT:-5671}:5671"
+    volumes:
+      - ./docker/certs:/certs:ro
+      - ./docker/rabbitmq-tls.conf:/etc/rabbitmq/conf.d/90-tls.conf:ro
+    healthcheck:
+      test: ["CMD", "bash", "-c", "exec 3<>/dev/tcp/127.0.0.1/5671"]
+      <<: *healthcheck
