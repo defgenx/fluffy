@@ -79,7 +79,10 @@ Each channel has a `ChannelState`:
   replies only once the body is complete.
 - **`consumers`**: consumer tag to subject. Each subject gets `Cancelled`
   whenever its consumer goes away: client cancel, broker cancel (the queue
-  was deleted), channel close or connection close.
+  was deleted), channel close or connection close. The process owning the
+  subject is monitored: when it exits, the consumer is cancelled on the
+  broker (`basic.cancel` with nowait) so deliveries stop piling up
+  unacknowledged. A named subject has no fixed owner and is not monitored.
 - **`confirms`**: the next publish sequence number, the unconfirmed set,
   and the callers waiting in `confirm.wait`. `ack`/`nack` with `multiple`
   remove every number up to the tag. Waiters are answered when the set

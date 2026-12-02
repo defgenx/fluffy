@@ -420,3 +420,35 @@ pub fn names_too_long_are_rejected_test() {
   let _ = temporary_queue(ch)
   Nil
 }
+
+pub fn consumer_is_cancelled_when_its_owner_exits_test() {
+  use _, ch <- with_channel
+  // Not auto-delete: cancelling the last consumer would delete the queue.
+  let assert Ok(declared) =
+    queue.declare(
+      ch,
+      "",
+      queue.DeclareOptions(..queue.temporary_options(), auto_delete: False),
+    )
+  let q = declared.name
+  let started = process.new_subject()
+  let pid =
+    process.spawn_unlinked(fn() {
+      let subject = process.new_subject()
+      let assert Ok(_) =
+        basic.consume(ch, queue: q, subject:, options: basic.consume_options())
+      process.send(started, Nil)
+      process.sleep_forever()
+    })
+  let assert Ok(Nil) = process.receive(started, 2000)
+  let assert Ok(declared) = queue.check(ch, q)
+  assert declared.consumer_count == 1
+
+  process.kill(pid)
+  process.sleep(100)
+  let assert Ok(declared) = queue.check(ch, q)
+  assert declared.consumer_count == 0
+  // Nothing is delivered into the dead mailbox any more.
+  publish(ch, q, message.text("still here"))
+  let assert Ok(Some(_)) = basic.get(ch, q, no_ack: True)
+}

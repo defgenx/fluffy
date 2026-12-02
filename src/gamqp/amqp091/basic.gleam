@@ -105,6 +105,9 @@ pub fn consume_options() -> ConsumeOptions {
 /// Starts a consumer that sends every delivery to `subject` and returns its
 /// tag. `subject` also gets `Cancelled` when the consumer stops for any
 /// reason, so a receive loop knows when to end.
+///
+/// The consumer is cancelled automatically when the process that created
+/// `subject` exits.
 pub fn consume(
   channel: Channel,
   queue queue: String,

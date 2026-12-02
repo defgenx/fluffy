@@ -88,6 +88,7 @@ pub opaque type Message {
   FromSocket(socket.SocketEvent)
   Tick
   ForceClose
+  ConsumerOwnerDown(process.Down)
   OpenChannel(reply: Subject(Result(Channel, AmqpError)))
   Call(
     channel: Channel,
@@ -158,6 +159,12 @@ type Confirms {
   )
 }
 
+/// The owner of `subject` is monitored so its consumer can be cancelled
+/// when it exits.
+type Consumer {
+  Consumer(subject: Subject(ConsumerMessage), monitor: Option(process.Monitor))
+}
+
 type ChannelState {
   ChannelState(
     handle: Channel,
@@ -165,7 +172,7 @@ type ChannelState {
     /// Oldest first. The broker answers synchronous methods in order.
     pending: List(Pending),
     incoming: Option(Incoming),
-    consumers: Dict(String, Subject(ConsumerMessage)),
+    consumers: Dict(String, Consumer),
     returns: Option(Subject(event.Returned)),
     confirms: Option(Confirms),
   )
@@ -262,6 +269,7 @@ fn start(
         |> select_socket("ssl_closed", 1)
         |> select_socket("tcp_error", 2)
         |> select_socket("ssl_error", 2)
+        |> process.select_monitors(ConsumerOwnerDown)
       actor.initialised(state)
       |> actor.selecting(selector)
       |> actor.returning(subject)
@@ -645,6 +653,10 @@ fn handle(state: State, msg: Message) -> actor.Next(State, Message) {
 
     ForceClose -> shutdown(state, NotOpen)
 
+    ConsumerOwnerDown(process.ProcessDown(monitor:, ..)) ->
+      actor.continue(consumer_owner_down(state, monitor))
+    ConsumerOwnerDown(process.PortDown(..)) -> actor.continue(state)
+
     CloseConnection(reply) ->
       case state.closing {
         Some(_) -> {
@@ -798,8 +810,9 @@ fn fail_channel(cs: ChannelState, error: AmqpError) -> Nil {
     Some(Incoming(waiting: Some(p), ..)) -> fail_pending(p, error)
     _ -> Nil
   }
-  dict.each(cs.consumers, fn(tag, subject) {
-    process.send(subject, event.Cancelled(tag))
+  dict.each(cs.consumers, fn(tag, consumer) {
+    demonitor(consumer)
+    process.send(consumer.subject, event.Cancelled(tag))
   })
   case cs.confirms {
     Some(c) -> list.each(c.waiters, process.send(_, Error(error)))
@@ -989,7 +1002,14 @@ fn apply_hook(
     | RegisterConsumer(subject),
       method.BasicConsume(consumer_tag: tag, ..),
       None
-    -> ChannelState(..cs, consumers: dict.insert(cs.consumers, tag, subject))
+    -> {
+      let monitor = case process.subject_owner(subject) {
+        Ok(pid) -> Some(process.monitor(pid))
+        Error(Nil) -> None
+      }
+      let consumer = Consumer(subject:, monitor:)
+      ChannelState(..cs, consumers: dict.insert(cs.consumers, tag, consumer))
+    }
     RemoveConsumer, method.BasicCancel(consumer_tag: tag, ..), _ ->
       remove_consumer(cs, tag)
     EnableConfirms, _, _ ->
@@ -1015,11 +1035,51 @@ fn apply_hook(
 
 fn remove_consumer(cs: ChannelState, tag: String) -> ChannelState {
   case dict.get(cs.consumers, tag) {
-    Ok(subject) -> {
-      process.send(subject, event.Cancelled(tag))
+    Ok(consumer) -> {
+      demonitor(consumer)
+      process.send(consumer.subject, event.Cancelled(tag))
       ChannelState(..cs, consumers: dict.delete(cs.consumers, tag))
     }
     Error(Nil) -> cs
+  }
+}
+
+fn demonitor(consumer: Consumer) -> Nil {
+  case consumer.monitor {
+    Some(monitor) -> process.demonitor_process(monitor)
+    None -> Nil
+  }
+}
+
+/// Nobody is left to receive or ack the deliveries, so stop the broker
+/// sending more. What was already delivered is requeued when the channel
+/// closes.
+fn consumer_owner_down(state: State, monitor: process.Monitor) -> State {
+  let found =
+    dict.fold(state.channels, None, fn(found, _, cs) {
+      case found {
+        Some(_) -> found
+        None ->
+          dict.fold(cs.consumers, None, fn(found, tag, consumer) {
+            case consumer.monitor == Some(monitor) {
+              True -> Some(#(cs, tag))
+              False -> found
+            }
+          })
+      }
+    })
+  case found {
+    None -> state
+    Some(#(cs, tag)) -> {
+      let _ =
+        write(state, [
+          frame.MethodFrame(cs.handle.id, method.BasicCancel(tag, True)),
+        ])
+      put_channel(
+        state,
+        ChannelState(..cs, consumers: dict.delete(cs.consumers, tag)),
+      )
+    }
   }
 }
 
@@ -1243,9 +1303,9 @@ fn dispatch(
   case incoming.method, incoming.waiting {
     method.BasicDeliver(tag, delivery_tag, redelivered, exchange, key), _ ->
       case dict.get(cs.consumers, tag) {
-        Ok(subject) ->
+        Ok(consumer) ->
           process.send(
-            subject,
+            consumer.subject,
             event.Delivered(event.Delivery(
               consumer_tag: tag,
               delivery_tag:,
