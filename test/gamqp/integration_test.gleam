@@ -452,3 +452,80 @@ pub fn consumer_is_cancelled_when_its_owner_exits_test() {
   publish(ch, q, message.text("still here"))
   let assert Ok(Some(_)) = basic.get(ch, q, no_ack: True)
 }
+
+pub fn closing_a_busy_channel_keeps_the_connection_test() {
+  use conn, ch <- with_channel
+  let q = temporary_queue(ch)
+  list.each(range(1, 3000), fn(_) { publish(ch, q, message.text("flood")) })
+  let assert Ok(busy) = channel.open(conn)
+  let subject = process.new_subject()
+  let options = basic.ConsumeOptions(..basic.consume_options(), no_ack: True)
+  let assert Ok(_) = basic.consume(busy, queue: q, subject:, options:)
+  let assert Ok(event.Delivered(_)) = process.receive(subject, 2000)
+  // Deliveries are still streaming in when the close goes out.
+  let assert Ok(Nil) = channel.close(busy)
+  // Closing the consumer deleted the auto-delete queue; the other channel
+  // must still work.
+  let assert Error(core.ChannelClosed(404, _)) = queue.check(ch, q)
+  assert connection.is_open(conn)
+  let assert Ok(_) = channel.open(conn)
+}
+
+pub fn connection_closes_when_its_owner_returns_test() {
+  use config <- with_broker
+  let handoff = process.new_subject()
+  process.spawn_unlinked(fn() {
+    let assert Ok(conn) = connection.open(config)
+    process.send(handoff, conn)
+  })
+  let assert Ok(conn) = process.receive(handoff, 5000)
+  process.sleep(200)
+  assert !connection.is_open(conn)
+}
+
+pub fn consumers_hear_about_an_owner_crash_test() {
+  use config <- with_broker
+  let handoff = process.new_subject()
+  let deliveries = process.new_subject()
+  let owner =
+    process.spawn_unlinked(fn() {
+      let assert Ok(conn) = connection.open(config)
+      let assert Ok(ch) = channel.open(conn)
+      let assert Ok(declared) = queue.declare(ch, "", queue.temporary_options())
+      process.send(handoff, #(ch, declared.name))
+      process.sleep_forever()
+    })
+  let assert Ok(#(ch, q)) = process.receive(handoff, 5000)
+  let assert Ok(tag) =
+    basic.consume(
+      ch,
+      queue: q,
+      subject: deliveries,
+      options: basic.consume_options(),
+    )
+  process.kill(owner)
+  let assert Ok(event.Cancelled(cancelled)) = process.receive(deliveries, 2000)
+  assert cancelled == tag
+}
+
+pub fn concurrent_close_test() {
+  use config <- with_broker
+  let assert Ok(conn) = connection.open(config)
+  let done = process.new_subject()
+  list.each([1, 2, 3], fn(_) {
+    process.spawn(fn() { process.send(done, connection.close(conn)) })
+  })
+  list.each([1, 2, 3], fn(_) {
+    let assert Ok(Ok(Nil)) = process.receive(done, 5000)
+  })
+  assert !connection.is_open(conn)
+}
+
+pub fn out_of_range_values_are_rejected_test() {
+  use _, ch <- with_channel
+  let assert Error(core.InvalidArgument(_)) =
+    basic.qos(ch, prefetch_count: 70_000, global: False)
+  let assert Error(core.InvalidArgument(_)) =
+    basic.qos(ch, prefetch_count: -1, global: False)
+  let assert Ok(Nil) = basic.qos(ch, prefetch_count: 65_535, global: False)
+}

@@ -89,6 +89,7 @@ pub opaque type Message {
   Tick
   ForceClose
   ConsumerOwnerDown(process.Down)
+  LinkedExit(process.ExitMessage)
   OpenChannel(reply: Subject(Result(Channel, AmqpError)))
   Call(
     channel: Channel,
@@ -192,8 +193,11 @@ type State {
     generation: Int,
     blocked_listeners: List(Subject(event.Blocked)),
     secret_waiters: List(Subject(Result(Nil, AmqpError))),
-    closing: Option(Subject(Result(Nil, AmqpError))),
+    /// Callers of `close`, non-empty once connection.close has been sent.
+    closing: List(Subject(Result(Nil, AmqpError))),
     close_timeout: Int,
+    /// The process that opened the connection.
+    owner: Pid,
   )
 }
 
@@ -241,8 +245,12 @@ fn start(
   tuned: Tuned,
   leftover: BitArray,
 ) -> Result(Connection, AmqpError) {
+  let owner = process.self()
   let started =
     actor.new_with_initialiser(1000, fn(subject) {
+      // Exits are trapped so the owner going away, crash or not, closes the
+      // connection cleanly instead of killing or leaking this process.
+      process.trap_exits(True)
       let state =
         State(
           socket: sock,
@@ -257,8 +265,9 @@ fn start(
           generation: 0,
           blocked_listeners: [],
           secret_waiters: [],
-          closing: None,
-          close_timeout: settings.connection_timeout,
+          closing: [],
+          close_timeout: settings.call_timeout,
+          owner:,
         )
       let selector =
         process.new_selector()
@@ -270,6 +279,7 @@ fn start(
         |> select_socket("tcp_error", 2)
         |> select_socket("ssl_error", 2)
         |> process.select_monitors(ConsumerOwnerDown)
+        |> process.select_trapped_exits(LinkedExit)
       actor.initialised(state)
       |> actor.selecting(selector)
       |> actor.returning(subject)
@@ -600,7 +610,8 @@ pub fn update_secret(
 }
 
 pub fn close(conn: Connection) -> Result(Nil, AmqpError) {
-  case request(conn, conn.call_timeout, CloseConnection) {
+  // The connection process gives up on close-ok after call_timeout.
+  case request(conn, conn.call_timeout + 5000, CloseConnection) {
     // Already gone is as good as closed.
     Error(NotOpen) -> Ok(Nil)
     other -> other
@@ -657,23 +668,37 @@ fn handle(state: State, msg: Message) -> actor.Next(State, Message) {
       actor.continue(consumer_owner_down(state, monitor))
     ConsumerOwnerDown(process.PortDown(..)) -> actor.continue(state)
 
-    CloseConnection(reply) ->
-      case state.closing {
-        Some(_) -> {
-          process.send(reply, Ok(Nil))
-          actor.continue(state)
+    LinkedExit(exit) ->
+      case exit.pid == state.owner {
+        False -> actor.continue(state)
+        True -> {
+          let _ =
+            write(state, [
+              frame.MethodFrame(
+                0,
+                method.ConnectionClose(200, "Owner exited", 0, 0),
+              ),
+            ])
+          shutdown(state, NotOpen)
         }
-        None -> {
+      }
+
+    CloseConnection(reply) -> {
+      case state.closing {
+        [] -> {
           let _ =
             write(state, [
               frame.MethodFrame(0, method.ConnectionClose(200, "Goodbye", 0, 0)),
             ])
           process.send_after(state.self, state.close_timeout, ForceClose)
-          actor.continue(State(..state, closing: Some(reply)))
+          Nil
         }
+        _ -> Nil
       }
+      actor.continue(State(..state, closing: [reply, ..state.closing]))
+    }
 
-    _ if state.closing != None -> {
+    _ if state.closing != [] -> {
       reply_not_open(msg)
       actor.continue(state)
     }
@@ -796,10 +821,7 @@ fn reply_not_open(msg: Message) -> Nil {
 fn shutdown(state: State, error: AmqpError) -> actor.Next(State, Message) {
   dict.each(state.channels, fn(_, cs) { fail_channel(cs, error) })
   list.each(state.secret_waiters, process.send(_, Error(error)))
-  case state.closing {
-    Some(reply) -> process.send(reply, Ok(Nil))
-    None -> Nil
-  }
+  list.each(state.closing, process.send(_, Ok(Nil)))
   socket.close(state.socket)
   actor.stop()
 }
@@ -928,6 +950,12 @@ fn call_now(
       let closing = case m {
         method.ChannelClose(..) -> True
         _ -> False
+      }
+      // The broker numbers publishes from the moment it reads confirm.select,
+      // so start counting now and not when select-ok comes back.
+      let #(cs, hook) = case hook {
+        EnableConfirms -> #(apply_hook(cs, hook, m, None), NoHook)
+        _ -> #(cs, hook)
       }
       let pending = list.append(cs.pending, [PendingCall(m, hook, reply)])
       Continue(put_channel(state, ChannelState(..cs, closing:, pending:)))
@@ -1114,11 +1142,13 @@ fn handle_frame(state: State, f: Frame) -> Step {
     frame.MethodFrame(id, m) ->
       on_channel(state, id, fn(state, cs) { channel_method(state, cs, m) })
     frame.HeaderFrame(id, _, size, props) ->
-      on_channel(state, id, fn(state, cs) {
+      on_open_channel(state, id, fn(state, cs) {
         content_header(state, cs, size, props)
       })
     frame.BodyFrame(id, payload) ->
-      on_channel(state, id, fn(state, cs) { content_body(state, cs, payload) })
+      on_open_channel(state, id, fn(state, cs) {
+        content_body(state, cs, payload)
+      })
   }
 }
 
@@ -1135,6 +1165,20 @@ fn on_channel(
   }
 }
 
+/// Content for a closing channel is dropped along with the method that
+/// announced it.
+fn on_open_channel(
+  state: State,
+  id: Int,
+  f: fn(State, ChannelState) -> Step,
+) -> Step {
+  use state, cs <- on_channel(state, id)
+  case cs.closing {
+    True -> Continue(state)
+    False -> f(state, cs)
+  }
+}
+
 fn connection_method(state: State, m: Method) -> Step {
   case m {
     method.ConnectionClose(code, text, _, _) -> {
@@ -1142,7 +1186,7 @@ fn connection_method(state: State, m: Method) -> Step {
       Shutdown(state, ConnectionClosed(code, text))
     }
     method.ConnectionCloseOk -> Shutdown(state, NotOpen)
-    _ if state.closing != None -> Continue(state)
+    _ if state.closing != [] -> Continue(state)
     method.ConnectionBlocked(reason) -> {
       list.each(state.blocked_listeners, process.send(_, event.Blocked(reason)))
       Continue(state)
@@ -1175,7 +1219,7 @@ fn channel_method(state: State, cs: ChannelState, m: Method) -> Step {
       finish_close(cs)
       Continue(drop_channel(state, id))
     }
-    _, True -> Continue(state)
+    _, True -> reply_while_closing(state, cs, m)
 
     method.ChannelClose(code, text, _, _), False -> {
       let _ = write(state, [frame.MethodFrame(id, method.ChannelCloseOk)])
@@ -1221,6 +1265,39 @@ fn channel_method(state: State, cs: ChannelState, m: Method) -> Step {
         }
         [] -> Continue(state)
       }
+  }
+}
+
+/// The broker still answers what was sent before our close; everything it
+/// sends on its own initiative is dropped.
+fn reply_while_closing(state: State, cs: ChannelState, m: Method) -> Step {
+  let unsolicited = case m {
+    method.BasicDeliver(..)
+    | method.BasicReturn(..)
+    | method.BasicAck(..)
+    | method.BasicNack(..)
+    | method.BasicCancel(..)
+    | method.ChannelFlow(..) -> True
+    _ -> False
+  }
+  case unsolicited, cs.pending {
+    False, [PendingCall(sent: method.ChannelClose(..), ..), ..] ->
+      Continue(state)
+    False, [PendingCall(sent, hook, reply) as p, ..rest] -> {
+      let cs = ChannelState(..cs, pending: rest)
+      case m {
+        // Its content is about to be dropped.
+        method.BasicGetOk(..) -> {
+          fail_pending(p, NotOpen)
+          Continue(put_channel(state, cs))
+        }
+        _ -> {
+          process.send(reply, Ok(MethodReply(m)))
+          Continue(put_channel(state, apply_hook(cs, hook, sent, Some(m))))
+        }
+      }
+    }
+    _, _ -> Continue(state)
   }
 }
 

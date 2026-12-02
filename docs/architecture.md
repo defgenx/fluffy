@@ -26,6 +26,12 @@ for byte arrays), the ones every mainstream client uses. On read it also
 accepts the spec's `U` and `L`. A long string that is not valid UTF-8 is
 decoded as `Bytes`.
 
+Short strings (names, routing keys, most message properties) are plain
+octets on the wire. Ones that are not UTF-8 are read as Latin-1 rather
+than rejected: failing would close the connection and the same message
+would come back on every reconnect. Integers that do not fit their field
+are refused with `InvalidArgument` instead of wrapping around.
+
 ## Opening a connection
 
 `client.open` runs in the caller's process:
@@ -50,9 +56,11 @@ any bytes read past `open-ok`. The socket switches to `{active, once}`
 only on `Attach`, so no data reaches a process that does not own the
 socket.
 
-The actor is linked to the caller. If the owner dies the connection
-closes. When the broker or the network ends the connection, the actor
-stops normally, so the caller does not crash.
+The actor is linked to the caller and traps exits. When the owner exits,
+normally or not, the actor sends `connection.close` and runs the usual
+shutdown, so consumers in other processes still get `Cancelled`. When the
+broker or the network ends the connection, the actor stops normally, so
+the caller does not crash.
 
 ## The connection process
 
@@ -72,7 +80,9 @@ Each channel has a `ChannelState`:
   reply goes to the head of the queue. A `Hook` on the pending entry does
   the bookkeeping that has to happen at that moment: register the consumer
   on `consume-ok`, drop it on `cancel-ok`, turn on confirm tracking on
-  `select-ok`.
+  `select-ok`. Confirm tracking is the exception: it starts when
+  `confirm.select` is written, because that is when the broker starts
+  numbering publishes.
 - **`incoming`**: the content being reassembled. `deliver`, `return` and
   `get-ok` are followed by a header frame and then body frames up to the
   size the header announced. `get-ok` pops its pending caller first and
@@ -92,8 +102,10 @@ Channel handles carry a `generation`. Ids are reused after a channel
 closes, and the generation is how an old handle tells that its id now
 belongs to a newer channel; the old handle gets `NotOpen`.
 
-Closing a channel sets `closing`. Until `close-ok` arrives, everything
-else on that channel is discarded, as the spec requires. When the broker
+Closing a channel sets `closing`. Until `close-ok` arrives, replies to
+methods sent before the close still go to their callers; deliveries,
+returns, confirms and all content frames are discarded, as the spec
+requires. When the broker
 closes a channel itself, gamqp answers `close-ok` and fails every pending
 caller with `ChannelClosed(code, text)`.
 
@@ -118,4 +130,5 @@ Whatever ends the connection (`close`, a broker `connection.close`, the
 socket going away, missed heartbeats, a protocol error), `shutdown` fails
 every pending caller, notifies consumers, closes the socket and stops the
 actor. `connection.close` waits for `close-ok` for at most
-`connection_timeout`.
+`call_timeout`; every concurrent caller is answered once the socket is
+closed.
