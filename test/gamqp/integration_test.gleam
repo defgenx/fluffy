@@ -590,3 +590,55 @@ pub fn exit_signal_closes_the_connection_test() {
   assert cancelled == tag
   assert eventually(fn() { !connection.is_open(conn) })
 }
+
+pub fn connection_can_be_given_away_test() {
+  use config <- with_broker
+  let handoff = process.new_subject()
+  let keeper = process.new_subject()
+  let new_owner =
+    process.spawn_unlinked(fn() {
+      let stop = process.new_subject()
+      process.send(keeper, stop)
+      process.receive_forever(stop)
+    })
+  let assert Ok(stop) = process.receive(keeper, 2000)
+  let opener =
+    process.spawn_unlinked(fn() {
+      let assert Ok(conn) = connection.open(config)
+      let assert Ok(Nil) = connection.give_away(conn, to: new_owner)
+      process.send(handoff, conn)
+    })
+  let assert Ok(conn) = process.receive(handoff, 5000)
+  assert eventually(fn() { !process.is_alive(opener) })
+  // The opener is gone and the connection is still usable.
+  let assert Ok(ch) = channel.open(conn)
+  let assert Ok(Nil) = channel.close(ch)
+  // It follows its new owner.
+  process.send(stop, Nil)
+  assert eventually(fn() { !connection.is_open(conn) })
+}
+
+pub fn calls_racing_a_channel_close_get_an_answer_test() {
+  use conn, ch <- with_channel
+  let assert Ok(shared) = channel.open(conn)
+  let q = temporary_queue(ch)
+  let results = process.new_subject()
+  let workers = range(1, 8)
+  list.each(workers, fn(_) {
+    process.spawn(fn() {
+      let outcomes =
+        list.map(range(1, 50), fn(_) { exchange.check(shared, "amq.direct") })
+      process.send(results, outcomes)
+    })
+  })
+  let assert Ok(Nil) = channel.close(shared)
+  list.each(workers, fn(_) {
+    let assert Ok(outcomes) = process.receive(results, 5000)
+    // Each call either made it before the close or was refused: none is
+    // left hanging, and none gets someone else's reply.
+    assert list.all(outcomes, fn(outcome) {
+      outcome == Ok(Nil) || outcome == Error(core.NotOpen)
+    })
+  })
+  let assert Ok(_) = queue.check(ch, q)
+}
