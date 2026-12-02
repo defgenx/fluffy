@@ -1,7 +1,7 @@
 //// Connections to an AMQP 0-9-1 broker.
 ////
-//// A connection is a process linked to the one that opened it: if your
-//// process exits, the connection goes with it. Losing the connection does
+//// A connection belongs to the process that opened it: when that process
+//// exits, for any reason, the connection is closed. Losing the connection does
 //// not crash your process; calls start returning errors and consumers
 //// receive `Cancelled`. Monitor `pid(connection)` to reconnect.
 
@@ -107,7 +107,12 @@ pub fn from_uri(value: String) -> Result(Config, String) {
   let config =
     Config(
       ..defaults,
-      host: option.unwrap(parsed.host, defaults.host),
+      host: case parsed.host {
+        None | Some("") -> defaults.host
+        // IPv6 literals come bracketed in URIs.
+        Some("[" <> rest) -> string.replace(rest, "]", "")
+        Some(host) -> host
+      },
       port: option.unwrap(parsed.port, default_port),
       username:,
       password:,
