@@ -101,11 +101,19 @@ jobs:
             exit 1
           fi
           # gleam publish asks this for 0.x versions, and --yes does not answer it.
-          echo "I am not using semantic versioning" | gleam publish --yes
-          # It exits 0 when it decides not to publish, so check Hex itself.
-          for _ in 1 2 3 4 5 6; do
-            curl -sf "https://hex.pm/api/packages/gamqp/releases/$VERSION" > /dev/null && exit 0
-            sleep 10
-          done
-          echo "::error::gamqp $VERSION is not on Hex after publishing"
-          exit 1
+          # It also exits 0 when it decides not to publish, so read its output.
+          set +e
+          echo "I am not using semantic versioning" | gleam publish --yes 2>&1 | tee publish.log
+          status=${PIPESTATUS[1]}
+          set -e
+          # Releases published with a key wait for approval on hex.pm, and stay
+          # invisible until then. A second attempt while one waits is refused.
+          if grep -q '"staged_release"' publish.log; then
+            echo "::warning::gamqp $VERSION is already waiting for approval on hex.pm (Dashboard > Staged releases)"
+            exit 0
+          fi
+          if [ "$status" -ne 0 ] || ! grep -q "Published package" publish.log; then
+            echo "::error::gamqp $VERSION was not published"
+            exit 1
+          fi
+          echo "::notice::gamqp $VERSION is staged; approve it on hex.pm (Dashboard > Staged releases) to make it public"
